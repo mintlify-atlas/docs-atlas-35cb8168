@@ -1,0 +1,183 @@
+---
+title: "Memory lifecycle and consolidation"
+description: "How agentmemory promotes observations through 4 memory tiers, decays stale entries via Ebbinghaus curve, and auto-evicts low-importance or contradicted data."
+---
+
+Raw observations are short-lived. What persists across weeks and months is the distilled knowledge extracted from them — patterns, preferences, architectural decisions, and workflow steps. agentmemory moves memories through four tiers inspired by how the human brain consolidates experience during sleep, using an Ebbinghaus decay curve to strengthen frequently-accessed memories and silently evict those that haven't been touched in months.
+
+## Four-tier consolidation model
+
+<CardGroup cols={2}>
+  <Card title="Working" icon="cpu">
+    Raw observations captured from tool use in the current and recent sessions. Short-lived by design — the rawest form of memory, not yet synthesized.
+  </Card>
+  <Card title="Episodic" icon="clock">
+    Compressed session summaries. The "what happened" layer — one record per session capturing the narrative arc, key files touched, and decisions made.
+  </Card>
+  <Card title="Semantic" icon="database">
+    Extracted facts and patterns. The "what I know" layer — durable knowledge about your codebase, technology choices, and recurring concepts, independent of any single session.
+  </Card>
+  <Card title="Procedural" icon="git-branch">
+    Workflows and decision patterns. The "how to do it" layer — step-by-step patterns for tasks the agent has executed successfully, stored so they can be replicated.
+  </Card>
+</CardGroup>
+
+The four tiers map directly to KV scopes in `src/state/schema.ts`:
+
+```typescript
+// src/state/schema.ts
+export const KV = {
+  observations: (sessionId: string) => `mem:obs:${sessionId}`, // Working
+  summaries: "mem:summaries",                                   // Episodic
+  memories: "mem:memories",                                     // Semantic
+  procedural: "mem:procedural",                                 // Procedural
+  // ...
+} as const;
+```
+
+## Memory consolidation
+
+Consolidation (`mem::consolidate`) groups high-importance observations by shared concept, then asks your LLM provider to synthesize each group into a durable `Memory` record.
+
+```typescript
+// src/functions/consolidate.ts — concept grouping
+const conceptGroups = new Map<string, typeof allObs>();
+for (const obs of allObs) {
+  for (const concept of obs.concepts) {
+    const key = concept.toLowerCase();
+    if (!conceptGroups.has(key)) conceptGroups.set(key, []);
+    conceptGroups.get(key)!.push(obs);
+  }
+}
+```
+
+Only observations with `importance >= 5` and at least 3 observations sharing a concept are eligible. Up to 10 LLM calls are made per consolidation run, each synthesizing the top 8 observations for a concept.
+
+### Memory versioning and supersession
+
+When consolidation produces a memory whose title matches an existing one, the old record is marked `isLatest: false` and a new version is created with an incremented `version` field and a `parentId` reference:
+
+```typescript
+// src/functions/consolidate.ts — evolution
+const evolved: Memory = {
+  id: generateId("mem"),
+  ...parsed,
+  version: (existingMatch.version || 1) + 1,
+  parentId: existingMatch.id,
+  supersedes: [existingMatch.id, ...(existingMatch.supersedes || [])],
+  isLatest: true,
+};
+```
+
+This creates a linear version history so you can trace how a memory evolved over time. Only `isLatest: true` memories appear in search results by default.
+
+### Memory types
+
+Consolidation produces memories in six typed categories:
+
+| Type | Description |
+|---|---|
+| `pattern` | A recurring approach or technique observed across sessions |
+| `preference` | A user or project preference extracted from decisions |
+| `architecture` | A structural fact about the codebase |
+| `bug` | A known failure mode or discovered defect |
+| `workflow` | A multi-step process the agent has executed |
+| `fact` | A general factual observation that doesn't fit the above |
+
+## Memory decay and auto-forget
+
+Memory decay runs on a schedule via `mem::auto-forget` (`src/functions/auto-forget.ts`). Three eviction mechanisms operate independently:
+
+<AccordionGroup>
+  <Accordion title="TTL expiry">
+    Any `Memory` with a `forgetAfter` timestamp is deleted when that time passes. This lets you create time-bound memories — e.g., "use the staging API key until end of sprint".
+
+    ```typescript
+    // src/functions/auto-forget.ts
+    if (mem.forgetAfter) {
+      const expiry = new Date(mem.forgetAfter).getTime();
+      if (now > expiry) {
+        await kv.delete(KV.memories, mem.id);
+        await recordAudit(kv, "delete", "mem::auto-forget", [mem.id], {
+          reason: "auto-forget TTL",
+        });
+      }
+    }
+    ```
+  </Accordion>
+  <Accordion title="Contradiction detection">
+    Pairs of latest-version memories that share concepts are compared using Jaccard similarity over their content tokens. When similarity exceeds 0.9 (the `CONTRADICTION_THRESHOLD`), the older memory is marked `isLatest: false`:
+
+    ```typescript
+    // src/functions/auto-forget.ts
+    const CONTRADICTION_THRESHOLD = 0.9;
+    // ...
+    if (sim > CONTRADICTION_THRESHOLD) {
+      const older = /* earlier createdAt */;
+      older.isLatest = false;
+      await kv.set(KV.memories, older.id, older);
+    }
+    ```
+
+    The newer memory supersedes the older, keeping the knowledge store self-consistent without manual pruning.
+  </Accordion>
+  <Accordion title="Low-value observation eviction">
+    Raw observations older than 180 days with an `importance` score of 2 or below are deleted from the KV store. High-importance observations are retained indefinitely.
+
+    ```typescript
+    // src/functions/auto-forget.ts
+    const age = now - new Date(obs.timestamp).getTime();
+    if (age > 180 * MS_PER_DAY && (obs.importance ?? 5) <= 2) {
+      await kv.delete(KV.observations(sessions[i].id), obs.id);
+    }
+    ```
+  </Accordion>
+</AccordionGroup>
+
+<Note>
+  All evictions are recorded in the audit trail (`mem:audit`) so you can review what was removed and why. Run `mem::auto-forget` with `{ dryRun: true }` to preview what would be deleted without committing any changes.
+</Note>
+
+## Git snapshots
+
+When `SNAPSHOT_ENABLED=true`, agentmemory takes git-versioned snapshots of your memory state. This lets you roll back to an earlier state or diff what changed between sessions.
+
+Use the `memory_snapshot_create` MCP tool to create a snapshot on demand:
+
+```json
+{
+  "tool": "memory_snapshot_create",
+  "arguments": {
+    "label": "before-refactor"
+  }
+}
+```
+
+Snapshots are stored in `~/.agentmemory/snapshots/` and tracked in the `mem:summaries` KV scope.
+
+## MCP tools
+
+| Tool | Description |
+|---|---|
+| `memory_consolidate` | Run the 4-tier consolidation pipeline immediately for a project |
+| `memory_snapshot_create` | Create a git-versioned snapshot of the current memory state |
+| `memory_relations` | Query the relationship graph between memories |
+| `memory_timeline` | View chronological observations for a session or project |
+
+### Running consolidation
+
+```json
+{
+  "tool": "memory_consolidate",
+  "arguments": {
+    "project": "my-api",
+    "minObservations": 10
+  }
+}
+```
+
+Consolidation requires at least `minObservations` high-importance observations (default: 10) before it will run. If the threshold is not met, it returns `{ reason: "insufficient_observations" }`.
+
+<Tip>
+  Consolidation runs automatically on a schedule when `CONSOLIDATION_ENABLED=true`. You only need the `memory_consolidate` MCP tool when you want to trigger it immediately — for example, at the end of a long session before handing off to another agent.
+</Tip>

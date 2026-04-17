@@ -1,0 +1,156 @@
+---
+title: "Connect agentmemory to Claude Code"
+description: "Add persistent memory to Claude Code using 12 auto-capture hooks, 4 slash-command skills, and 44 MCP tools — all wired automatically by the plugin."
+---
+
+The Claude Code integration is the most complete way to run agentmemory. Installing the plugin registers all 12 event hooks so every tool call is silently captured, adds four slash-command skills for on-demand memory access, and auto-wires the `@agentmemory/mcp` stdio server into Claude Code's `.mcp.json` so all 44 MCP tools are available without any extra configuration step.
+
+## Prerequisites
+
+- Node.js >= 20 installed
+- Claude Code installed and running
+- A separate terminal to keep the memory server alive
+
+## Setup
+
+<Steps>
+  <Step title="Start the memory server">
+    Open a dedicated terminal and start agentmemory. Keep this terminal open throughout your Claude Code sessions.
+
+    ```bash
+    npx @agentmemory/agentmemory
+    ```
+
+    The server binds to `127.0.0.1:3111` by default. The real-time viewer starts on port `3113`.
+  </Step>
+
+  <Step title="Install the plugin from the marketplace">
+    Paste the following two commands inside a Claude Code session:
+
+    ```
+    /plugin marketplace add rohitg00/agentmemory
+    ```
+
+    Then install it:
+
+    ```
+    /plugin install agentmemory
+    ```
+
+    The plugin registers all 12 hooks, 4 skills, and auto-wires the `@agentmemory/mcp` stdio server via its `.mcp.json`. You now have 44 MCP tools — `memory_smart_search`, `memory_save`, `memory_sessions`, `memory_governance_delete`, and more — without any extra config step.
+  </Step>
+
+  <Step title="Verify the connection">
+    ```bash
+    curl http://localhost:3111/agentmemory/health
+    ```
+
+    You should receive:
+
+    ```json
+    {"status": "healthy", "service": "agentmemory"}
+    ```
+  </Step>
+
+  <Step title="Open the real-time viewer (optional)">
+    Watch observations being captured live as you work:
+
+    ```
+    http://localhost:3113
+    ```
+  </Step>
+</Steps>
+
+## Quickest setup: one-block paste
+
+If you prefer to let Claude Code handle the entire setup, paste this block directly into a Claude Code session:
+
+```
+Install agentmemory: run `npx @agentmemory/agentmemory` in a separate terminal to start the memory server. Then run `/plugin marketplace add rohitg00/agentmemory` and `/plugin install agentmemory` — the plugin registers all 12 hooks, 4 skills, AND auto-wires the `@agentmemory/mcp` stdio server via its `.mcp.json`, so you get 44 MCP tools (memory_smart_search, memory_save, memory_sessions, memory_governance_delete, etc.) without any extra config step. Verify with `curl http://localhost:3111/agentmemory/health`. The real-time viewer is at http://localhost:3113.
+```
+
+Claude Code reads this, runs the commands, and confirms everything is wired.
+
+## The 12 hooks
+
+Once the plugin is installed, agentmemory intercepts all 12 Claude Code lifecycle events automatically. No manual `memory.add()` calls are needed.
+
+| Hook | What it captures |
+|------|-----------------|
+| `SessionStart` | Project path and session ID; registers the session so all subsequent observations are grouped correctly |
+| `UserPromptSubmit` | User prompts, privacy-filtered before storage |
+| `PreToolUse` | File access patterns on `Edit`, `Write`, `Read`, `Glob`, and `Grep` calls; enriches context |
+| `PostToolUse` | Tool name, input, output — the primary observation capture point |
+| `PostToolUseFailure` | Error context from failed tool calls |
+| `PreCompact` | Re-injects relevant memory before Claude Code's context-compaction step |
+| `SubagentStart` | Sub-agent lifecycle start |
+| `SubagentStop` | Sub-agent lifecycle end |
+| `Notification` | Agent notification events |
+| `TaskCompleted` | Marks task completion milestones |
+| `Stop` | End-of-session summary trigger |
+| `SessionEnd` | Session complete marker; triggers consolidation of raw observations into structured memory |
+
+<Note>
+  `PostToolUse` is the main capture hook. Every file edit, bash command, and search result flows through it before being deduplicated (5-minute SHA-256 window), privacy-filtered, and stored.
+</Note>
+
+## The 4 skills
+
+The plugin adds four slash-command skills you can invoke at any time during a Claude Code session:
+
+| Skill | Command | What it does |
+|-------|---------|-------------|
+| **Recall** | `/recall` | Hybrid semantic + keyword search over past observations and compressed memory |
+| **Remember** | `/remember` | Save an insight, decision, or code pattern to long-term memory manually |
+| **Session history** | `/session-history` | List and summarize recent sessions with their key decisions |
+| **Forget** | `/forget` | Delete specific observations or entire sessions with an audit trail |
+
+## CLAUDE.md bridge
+
+agentmemory can keep Claude Code's built-in `CLAUDE.md` file in sync with its structured memory. This is off by default.
+
+```env
+# ~/.agentmemory/.env
+CLAUDE_MEMORY_BRIDGE=true
+```
+
+When enabled, writes to `CLAUDE.md` are mirrored into agentmemory's observation store, and memory exports include a `CLAUDE.md`-formatted snapshot. Use the `memory_claude_bridge_sync` MCP tool (available when `AGENTMEMORY_TOOLS=all`) to trigger a manual sync.
+
+## Optional environment variables
+
+Two features that affect token spend are off by default. Enable them deliberately:
+
+<AccordionGroup>
+  <Accordion title="AGENTMEMORY_INJECT_CONTEXT (default: off)">
+    When `true`, the `SessionStart` hook writes ~1–2 K chars of project context directly to Claude Code's first turn. Claude Code treats `SessionStart` stdout as pre-populated context, so the model sees the most relevant past sessions and decisions before you type anything.
+
+    ```env
+    AGENTMEMORY_INJECT_CONTEXT=true
+    ```
+
+    **Why it's off by default:** injecting context on every session start increases your input token spend. If you prefer to pull context on demand, use the `/recall` skill or the `memory_smart_search` MCP tool instead.
+
+    When `AGENTMEMORY_INJECT_CONTEXT=true`, the `PreToolUse` hook also calls `/agentmemory/enrich` on every file-touching tool call to enrich the captured observation with richer context.
+  </Accordion>
+
+  <Accordion title="AGENTMEMORY_AUTO_COMPRESS (default: off)">
+    When `true`, every `PostToolUse` event immediately calls your configured LLM provider to compress the raw observation into structured facts, concepts, and a narrative summary.
+
+    ```env
+    AGENTMEMORY_AUTO_COMPRESS=true
+    ```
+
+    **Why it's off by default:** compression runs an LLM call on every tool use during active sessions, which can result in significant token spend. The default behaviour batches compression at session end instead.
+  </Accordion>
+</AccordionGroup>
+
+## Extending tool visibility
+
+By default, 8 MCP tools are visible to Claude Code. Set `AGENTMEMORY_TOOLS=all` to expose all 44:
+
+```env
+# ~/.agentmemory/.env
+AGENTMEMORY_TOOLS=all
+```
+
+This adds tools for knowledge graph traversal, team sharing, governance deletion, git snapshots, multi-agent coordination, and more.

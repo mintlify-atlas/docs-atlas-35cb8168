@@ -1,0 +1,171 @@
+---
+title: "Shared team memory across agents"
+description: "Share memories across team members and parallel agents using namespaced workspaces, with private and shared modes, inter-agent leases, signals, and mesh sync."
+---
+
+A single agentmemory instance captures one agent's work. Team memory extends that to an entire group — memories can be shared across agents and team members using a namespaced KV scope, with privacy controls that keep personal observations separate from what is explicitly published to the team. Coordination primitives (leases, signals, checkpoints, mesh sync) let parallel agents collaborate without stepping on each other.
+
+## Configuration
+
+Set three environment variables in `~/.agentmemory/.env` to enable team memory:
+
+```env
+TEAM_ID=my-team          # Team namespace (shared KV scope key)
+USER_ID=alice             # Member identifier within the team
+TEAM_MODE=shared          # "private" (default) or "shared"
+```
+
+| Variable | Default | Description |
+|---|---|---|
+| `TEAM_ID` | *(unset)* | Namespace for the shared KV scope. All members must use the same value. |
+| `USER_ID` | *(unset)* | Identifier for this agent or user within the team. |
+| `TEAM_MODE` | `private` | `private` keeps observations local; `shared` automatically publishes them to the team feed. |
+
+When `TEAM_ID` is set, agentmemory writes shared items to `mem:team:<TEAM_ID>:shared` — a KV scope accessible to all instances with the same `TEAM_ID`. Private observations remain in the per-session scopes and are never published unless explicitly shared.
+
+## Sharing and reading memories
+
+### Share a memory with your team
+
+Use `memory_team_share` to publish any memory, pattern, or observation to the team feed:
+
+```json
+{
+  "tool": "memory_team_share",
+  "arguments": {
+    "itemId": "mem_abc123",
+    "itemType": "memory",
+    "project": "payments-api"
+  }
+}
+```
+
+Valid `itemType` values are `memory`, `pattern`, and `observation`. Sharing an `observation` also requires the `sessionId` that contains it.
+
+The item is stored as a `TeamSharedItem` with a `sharedBy` field (your `USER_ID`), a `sharedAt` timestamp, and `visibility: "shared"`.
+
+### Read the team feed
+
+```json
+{
+  "tool": "memory_team_feed",
+  "arguments": {
+    "limit": 20
+  }
+}
+```
+
+Returns the most recent shared items from all team members, sorted newest-first. Only items with `visibility: "shared"` appear in the feed — items shared privately are filtered out automatically.
+
+### REST API
+
+```bash
+# Share a memory
+curl -X POST http://localhost:3111/agentmemory/team/share \
+  -H "Content-Type: application/json" \
+  -d '{
+    "itemId": "mem_abc123",
+    "itemType": "memory",
+    "project": "payments-api"
+  }'
+```
+
+## Multi-agent coordination
+
+Team memory includes a set of coordination primitives designed for scenarios where multiple agents work on the same codebase in parallel.
+
+<AccordionGroup>
+  <Accordion title="Exclusive action leases">
+    `memory_lease` grants an exclusive lock on a named action, preventing two agents from doing the same work simultaneously. The lease has a TTL and is automatically released on expiry.
+
+    ```json
+    {
+      "tool": "memory_lease",
+      "arguments": {
+        "actionId": "migrate-db-schema",
+        "durationMs": 60000
+      }
+    }
+    ```
+
+    If another agent already holds the lease, the tool returns `{ granted: false }`. Only the lease holder can proceed.
+  </Accordion>
+  <Accordion title="Inter-agent messaging">
+    `memory_signal_send` lets one agent send a message to another. `memory_signal_read` retrieves messages with delivery receipts, so the sender knows the message was consumed.
+
+    ```json
+    {
+      "tool": "memory_signal_send",
+      "arguments": {
+        "to": "agent-b",
+        "subject": "migration-complete",
+        "body": "Schema migration finished. Safe to run tests."
+      }
+    }
+    ```
+
+    ```json
+    {
+      "tool": "memory_signal_read",
+      "arguments": {
+        "subject": "migration-complete"
+      }
+    }
+    ```
+  </Accordion>
+  <Accordion title="External condition gates">
+    `memory_checkpoint` creates a named gate that blocks an agent until an external condition is marked as met. Useful for waiting on CI, human approval, or another agent's output.
+
+    ```json
+    {
+      "tool": "memory_checkpoint",
+      "arguments": {
+        "name": "ci-green",
+        "await": true
+      }
+    }
+    ```
+  </Accordion>
+  <Accordion title="Peer-to-peer mesh sync">
+    `memory_mesh_sync` synchronizes memory state between two agentmemory instances over HTTP. Both peers must have `AGENTMEMORY_SECRET` set to the same value for mesh sync to be authorized.
+
+    ```json
+    {
+      "tool": "memory_mesh_sync",
+      "arguments": {
+        "peerUrl": "http://192.168.1.42:3111",
+        "direction": "pull"
+      }
+    }
+    ```
+
+    Mesh sync endpoints require `Authorization: Bearer <AGENTMEMORY_SECRET>` on both sides.
+  </Accordion>
+</AccordionGroup>
+
+## When to use `AGENTMEMORY_SECRET`
+
+`AGENTMEMORY_SECRET` is optional for single-instance use, but required for two scenarios:
+
+1. **Mesh sync** — both peers must set the same secret. Mesh endpoints reject requests without a matching `Authorization: Bearer` header.
+2. **Remote REST access** — if you expose the REST API beyond localhost, set a secret and include `Authorization: Bearer <secret>` in every request from external clients.
+
+```env
+AGENTMEMORY_SECRET=your-secret-here
+```
+
+<Warning>
+  The viewer server (`port 3113`) and the REST API (`port 3111`) both bind to `127.0.0.1` by default. Do not expose them directly to the internet without a reverse proxy and appropriate auth. The `/agentmemory/viewer` endpoint follows the same bearer-token rules as the REST API when `AGENTMEMORY_SECRET` is set.
+</Warning>
+
+## Team coordination tool reference
+
+| Tool | Description |
+|---|---|
+| `memory_team_share` | Publish a memory, pattern, or observation to the team feed |
+| `memory_team_feed` | Read recent shared items from all team members |
+| `memory_lease` | Acquire an exclusive timed lock on a named action |
+| `memory_signal_send` | Send a message to another agent |
+| `memory_signal_read` | Read messages with delivery receipts |
+| `memory_checkpoint` | Create or await an external condition gate |
+| `memory_mesh_sync` | P2P memory synchronization between instances |

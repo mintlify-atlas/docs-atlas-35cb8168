@@ -1,0 +1,374 @@
+---
+title: "agentmemory complete environment variable reference"
+description: "Complete reference for all environment variables that configure agentmemory behavior, ports, LLM providers, embeddings, features, and team integrations."
+---
+
+All configuration lives in a single `.env` file at `~/.agentmemory/.env`. agentmemory reads this file on startup and merges it with any variables already present in the process environment — process environment values take precedence over the file. Create the file if it doesn't exist yet; the directory is created automatically the first time agentmemory runs.
+
+## Full .env template
+
+Copy this template to `~/.agentmemory/.env` and uncomment the lines you need:
+
+```env
+# LLM provider (pick one, or leave empty for Claude subscription)
+# ANTHROPIC_API_KEY=sk-ant-...
+# GEMINI_API_KEY=...
+# OPENROUTER_API_KEY=...
+
+# Embedding provider (auto-detected, or override)
+# EMBEDDING_PROVIDER=local
+# VOYAGE_API_KEY=...
+
+# Search tuning
+# BM25_WEIGHT=0.4
+# VECTOR_WEIGHT=0.6
+# TOKEN_BUDGET=2000
+
+# Auth
+# AGENTMEMORY_SECRET=your-secret
+
+# Ports (defaults: 3111 API, 3113 viewer)
+# III_REST_PORT=3111
+
+# Features
+# AGENTMEMORY_AUTO_COMPRESS=false  # OFF by default (#138). When on,
+                                   # every PostToolUse hook calls your
+                                   # LLM provider to compress the
+                                   # observation — expect significant
+                                   # token spend on active sessions.
+# AGENTMEMORY_INJECT_CONTEXT=false # OFF by default (#143). When on:
+                                   # - SessionStart may inject ~1-2K
+                                   #   chars of project context into
+                                   #   the first turn of each session
+                                   #   (this is what actually reaches
+                                   #   the model — Claude Code treats
+                                   #   SessionStart stdout as context)
+                                   # - PreToolUse fires /agentmemory/enrich
+                                   #   on every file-touching tool call
+                                   # Observations are still captured via
+                                   # PostToolUse regardless of this flag.
+# GRAPH_EXTRACTION_ENABLED=false
+# CONSOLIDATION_ENABLED=true
+# LESSON_DECAY_ENABLED=true
+# OBSIDIAN_AUTO_EXPORT=false
+# AGENTMEMORY_EXPORT_ROOT=~/.agentmemory
+# CLAUDE_MEMORY_BRIDGE=false
+# SNAPSHOT_ENABLED=false
+
+# Team
+# TEAM_ID=
+# USER_ID=
+# TEAM_MODE=private
+
+# Tool visibility: "core" (8 tools) or "all" (44 tools)
+# AGENTMEMORY_TOOLS=core
+```
+
+---
+
+## LLM provider keys
+
+These variables select which LLM provider agentmemory uses for memory compression and summarization. Only one is needed — agentmemory checks them in a fixed order and uses the first match. If none are set, it falls back to the Claude agent SDK (uses your Claude subscription quota).
+
+<AccordionGroup>
+  <Accordion title="ANTHROPIC_API_KEY">
+    Your Anthropic API key. When set, agentmemory uses `claude-sonnet-4-20250514` via the Anthropic SDK with direct per-token billing.
+
+    ```env
+    ANTHROPIC_API_KEY=sk-ant-...
+    ```
+
+    Optional companion variables:
+    - `ANTHROPIC_MODEL` — override the default model (e.g. `claude-haiku-4-20250514`)
+    - `ANTHROPIC_BASE_URL` — point to a proxy or alternate endpoint
+  </Accordion>
+
+  <Accordion title="GEMINI_API_KEY">
+    Your Google Gemini API key. When set, agentmemory uses `gemini-2.0-flash` for compression. Setting `GEMINI_API_KEY` also activates the Gemini embedding provider for vector search.
+
+    ```env
+    GEMINI_API_KEY=AIza...
+    ```
+
+    `GOOGLE_API_KEY` is accepted as an alias, but agentmemory will print a warning on stderr. Set `GEMINI_API_KEY` explicitly to silence it.
+
+    Optional companion variable:
+    - `GEMINI_MODEL` — override the default model
+  </Accordion>
+
+  <Accordion title="OPENROUTER_API_KEY">
+    Your OpenRouter API key. When set, agentmemory uses `anthropic/claude-sonnet-4-20250514` via the OpenRouter chat completions endpoint. OpenRouter gives you access to hundreds of models from a single key.
+
+    ```env
+    OPENROUTER_API_KEY=sk-or-...
+    ```
+
+    Optional companion variable:
+    - `OPENROUTER_MODEL` — use any model OpenRouter supports (e.g. `google/gemini-flash-1.5`)
+  </Accordion>
+
+  <Accordion title="MINIMAX_API_KEY">
+    Your MiniMax API key. MiniMax has the highest detection priority — if this key is present, agentmemory uses it regardless of other keys. The provider uses raw `fetch` calls instead of the Anthropic SDK to avoid header compatibility issues with MiniMax's API.
+
+    ```env
+    MINIMAX_API_KEY=...
+    ```
+
+    Optional companion variables:
+    - `MINIMAX_MODEL` — default is `MiniMax-M2.7`
+    - `MINIMAX_BASE_URL` — default is `https://api.minimaxi.com/anthropic`
+
+    Note: MiniMax-M2.7 requires `MAX_TOKENS` ≤ 800. Set `MAX_TOKENS=800` when using this provider.
+  </Accordion>
+</AccordionGroup>
+
+---
+
+## Embedding provider
+
+<AccordionGroup>
+  <Accordion title="EMBEDDING_PROVIDER">
+    Force a specific embedding provider instead of letting agentmemory auto-detect. Accepted values: `local`, `gemini`, `openai`, `voyage`, `cohere`, `openrouter`.
+
+    ```env
+    EMBEDDING_PROVIDER=local
+    ```
+
+    When this variable is not set, agentmemory checks for API keys in the order: Gemini → OpenAI → Voyage → Cohere → OpenRouter → local (if `@xenova/transformers` is installed).
+  </Accordion>
+
+  <Accordion title="VOYAGE_API_KEY">
+    Your Voyage AI API key. Activates the `voyage-code-3` embedding model, which is optimized for code-heavy memory stores.
+
+    ```env
+    VOYAGE_API_KEY=pa-...
+    ```
+  </Accordion>
+
+  <Accordion title="OPENAI_API_KEY">
+    Your OpenAI API key. Activates the `text-embedding-3-small` model at $0.02 per million tokens.
+
+    ```env
+    OPENAI_API_KEY=sk-...
+    ```
+  </Accordion>
+
+  <Accordion title="COHERE_API_KEY">
+    Your Cohere API key. Activates `embed-english-v3.0`. Cohere offers a free trial tier.
+
+    ```env
+    COHERE_API_KEY=...
+    ```
+  </Accordion>
+</AccordionGroup>
+
+---
+
+## Search tuning
+
+These three variables control how agentmemory blends retrieval signals and how much context it injects.
+
+<AccordionGroup>
+  <Accordion title="BM25_WEIGHT — default: 0.4">
+    Weight applied to the BM25 keyword-matching score during Reciprocal Rank Fusion. Must be a float between 0 and 1. BM25 is always active regardless of whether an embedding provider is configured.
+
+    ```env
+    BM25_WEIGHT=0.4
+    ```
+  </Accordion>
+
+  <Accordion title="VECTOR_WEIGHT — default: 0.6">
+    Weight applied to the vector similarity score during Reciprocal Rank Fusion. Only meaningful when an embedding provider is configured; ignored otherwise.
+
+    ```env
+    VECTOR_WEIGHT=0.6
+    ```
+
+    `BM25_WEIGHT` and `VECTOR_WEIGHT` should sum to approximately `1.0`.
+  </Accordion>
+
+  <Accordion title="TOKEN_BUDGET — default: 2000">
+    Maximum number of tokens in the context block injected at session start (when `AGENTMEMORY_INJECT_CONTEXT=true`). Retrieval results are trimmed to fit within this budget.
+
+    ```env
+    TOKEN_BUDGET=2000
+    ```
+  </Accordion>
+</AccordionGroup>
+
+---
+
+## Auth
+
+<AccordionGroup>
+  <Accordion title="AGENTMEMORY_SECRET">
+    When set, all non-health REST endpoints require an `Authorization: Bearer <secret>` header. Mesh sync endpoints require the secret to be set on both peers. If not set, the REST API is unauthenticated (safe on localhost; set this when exposing the port to a network).
+
+    ```env
+    AGENTMEMORY_SECRET=your-secret-here
+    ```
+  </Accordion>
+</AccordionGroup>
+
+---
+
+## Ports
+
+<AccordionGroup>
+  <Accordion title="III_REST_PORT — default: 3111">
+    Port for the REST API server. 104 endpoints are served here, including `/agentmemory/health`, `/agentmemory/smart-search`, and `/agentmemory/observe`.
+
+    ```env
+    III_REST_PORT=3111
+    ```
+  </Accordion>
+
+  <Accordion title="III_STREAMS_PORT — default: 3112">
+    Port for the WebSocket streams server used for real-time event delivery.
+
+    ```env
+    III_STREAMS_PORT=3112
+    ```
+  </Accordion>
+</AccordionGroup>
+
+---
+
+## Features
+
+All feature flags default to `false` unless otherwise noted.
+
+<AccordionGroup>
+  <Accordion title="AGENTMEMORY_AUTO_COMPRESS — default: false">
+    <Warning>
+      Enabling `AGENTMEMORY_AUTO_COMPRESS=true` causes agentmemory to call your configured LLM provider on **every** `PostToolUse` hook. During active coding sessions this can mean dozens of LLM calls per minute. Without a dedicated API key (Anthropic, Gemini, or OpenRouter), the calls fall through to the agent-sdk fallback and consume your Claude Pro subscription quota — which can exhaust it within a single heavy session. Set a provider key before enabling this flag.
+    </Warning>
+
+    When disabled (the default since v0.8.8), observations are captured and indexed via a zero-LLM path so search still works. Enable only when you want richer LLM-generated summaries and have a provider key configured.
+
+    ```env
+    AGENTMEMORY_AUTO_COMPRESS=true
+    ```
+  </Accordion>
+
+  <Accordion title="AGENTMEMORY_INJECT_CONTEXT — default: false">
+    <Info>
+      When `AGENTMEMORY_INJECT_CONTEXT=true`, the `SessionStart` hook writes up to `TOKEN_BUDGET` characters of retrieved project context to stdout — Claude Code treats this as conversation context for the first turn. The `PreToolUse` hook also fires an `/agentmemory/enrich` request on every file-touching tool call. Observations are still captured via `PostToolUse` regardless of this setting.
+    </Info>
+
+    Disabled by default since v0.8.10 to prevent every tool call from silently expanding the model input window.
+
+    ```env
+    AGENTMEMORY_INJECT_CONTEXT=true
+    ```
+  </Accordion>
+
+  <Accordion title="GRAPH_EXTRACTION_ENABLED — default: false">
+    Enables automatic entity and relationship extraction into the knowledge graph after each observation is compressed. Improves graph-traversal search at the cost of additional LLM calls per observation (requires `AGENTMEMORY_AUTO_COMPRESS=true` to be meaningful).
+
+    ```env
+    GRAPH_EXTRACTION_ENABLED=true
+    ```
+  </Accordion>
+
+  <Accordion title="CONSOLIDATION_ENABLED — default: false">
+    Activates the 4-tier memory consolidation pipeline (working → episodic → semantic → procedural). When enabled, a background job periodically compresses episodic memories into higher-tier semantic facts.
+
+    ```env
+    CONSOLIDATION_ENABLED=true
+    ```
+  </Accordion>
+
+  <Accordion title="LESSON_DECAY_ENABLED">
+    Enables Ebbinghaus-curve memory decay for lesson-tier memories. Memories that are not accessed over time lose importance score and are eventually evicted.
+
+    ```env
+    LESSON_DECAY_ENABLED=true
+    ```
+  </Accordion>
+
+  <Accordion title="CLAUDE_MEMORY_BRIDGE — default: false">
+    Enables bi-directional sync with Claude Code's `MEMORY.md` file. When active, agentmemory writes a summary of top memories into the project's `MEMORY.md` and reads it back at session start.
+
+    ```env
+    CLAUDE_MEMORY_BRIDGE=true
+    ```
+
+    Companion variables:
+    - `CLAUDE_PROJECT_PATH` — path to the project (used to locate the correct `MEMORY.md` under `~/.claude/projects/`)
+    - `CLAUDE_MEMORY_LINE_BUDGET` — maximum lines written to `MEMORY.md` (default: 200)
+  </Accordion>
+
+  <Accordion title="SNAPSHOT_ENABLED — default: false">
+    Enables periodic git-versioned snapshots of the memory store to `~/.agentmemory/snapshots/`. Useful for rollback and audit.
+
+    ```env
+    SNAPSHOT_ENABLED=true
+    ```
+
+    Companion variables:
+    - `SNAPSHOT_INTERVAL` — seconds between automatic snapshots (default: 3600)
+    - `SNAPSHOT_DIR` — override the snapshot directory
+  </Accordion>
+
+  <Accordion title="AGENTMEMORY_TOOLS — default: core">
+    <Note>
+      By default, agentmemory exposes **8 core tools** to your MCP client to keep the tool list manageable. Set this to `all` to expose all **44 tools**, including advanced features like knowledge graph traversal, team memory, multi-agent leases, signals, routines, and snapshots.
+
+      ```env
+      # Show only the 8 core tools (default)
+      AGENTMEMORY_TOOLS=core
+
+      # Show all 44 tools
+      AGENTMEMORY_TOOLS=all
+      ```
+    </Note>
+  </Accordion>
+</AccordionGroup>
+
+---
+
+## Team
+
+These three variables together enable team memory namespacing. Both `TEAM_ID` and `USER_ID` must be set for team mode to activate — if either is missing, agentmemory runs in single-user mode.
+
+<AccordionGroup>
+  <Accordion title="TEAM_ID and USER_ID">
+    Namespace identifiers for team memory. `TEAM_ID` is shared across all team members; `USER_ID` is unique per member.
+
+    ```env
+    TEAM_ID=my-team
+    USER_ID=alice
+    ```
+  </Accordion>
+
+  <Accordion title="TEAM_MODE — default: private">
+    Controls the default visibility of saved memories. `private` means memories are only visible to the current `USER_ID`. `shared` means memories are visible to all members of `TEAM_ID`.
+
+    ```env
+    TEAM_MODE=shared
+    ```
+  </Accordion>
+</AccordionGroup>
+
+---
+
+## Obsidian export
+
+<AccordionGroup>
+  <Accordion title="OBSIDIAN_AUTO_EXPORT">
+    When set to `true`, agentmemory automatically exports memories to a markdown vault after each session ends.
+
+    ```env
+    OBSIDIAN_AUTO_EXPORT=true
+    ```
+  </Accordion>
+
+  <Accordion title="AGENTMEMORY_EXPORT_ROOT">
+    Root directory for the Obsidian export. Defaults to `~/.agentmemory`. Point this at your Obsidian vault root to get memories directly into your vault.
+
+    ```env
+    AGENTMEMORY_EXPORT_ROOT=/Users/you/obsidian-vault
+    ```
+  </Accordion>
+</AccordionGroup>

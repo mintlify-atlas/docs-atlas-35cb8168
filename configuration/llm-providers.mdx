@@ -1,0 +1,180 @@
+---
+title: "Configure LLM providers for agentmemory memory compression"
+description: "Overview of the LLM providers agentmemory supports for memory compression and summarization, with setup instructions for each provider."
+---
+
+agentmemory uses an LLM to compress raw tool-use observations into structured memories and to generate session summaries. It auto-detects which provider to use by checking your environment variables in a fixed priority order — no code changes required. If no API keys are present, it falls back to the **Claude agent SDK**, which uses your existing Claude Code subscription with no separate API key needed.
+
+## Provider detection order
+
+agentmemory checks environment variables in this order and uses the first match. All configuration lives in `~/.agentmemory/.env`.
+
+| Priority | Provider | Trigger | Default model |
+|----------|----------|---------|---------------|
+| 1 | MiniMax | `MINIMAX_API_KEY` | `MiniMax-M2.7` |
+| 2 | Anthropic API | `ANTHROPIC_API_KEY` | `claude-sonnet-4-20250514` |
+| 3 | Gemini | `GEMINI_API_KEY` or `GOOGLE_API_KEY` | `gemini-2.0-flash` |
+| 4 | OpenRouter | `OPENROUTER_API_KEY` | `anthropic/claude-sonnet-4-20250514` |
+| 5 | Agent SDK (default) | _(no key needed)_ | `claude-sonnet-4-20250514` |
+
+---
+
+## Setup by provider
+
+<Tabs>
+  <Tab title="Claude subscription (default)">
+    No configuration is required. agentmemory uses `@anthropic-ai/claude-agent-sdk` to call Claude through your Claude Code session — the same subscription that powers Claude Code itself.
+
+    This is the zero-config path: just run agentmemory and memory compression works out of the box.
+
+    <Warning>
+      If you also enable `AGENTMEMORY_AUTO_COMPRESS=true`, every `PostToolUse` hook triggers a Claude call through your subscription. During heavy sessions this can exhaust a Claude Pro plan's quota quickly. Set a dedicated provider API key before enabling auto-compress.
+    </Warning>
+
+    ```env
+    # No variables needed — agent-sdk is the automatic fallback
+    ```
+
+    The agent SDK provider implementation calls `query()` from `@anthropic-ai/claude-agent-sdk` with `maxTurns: 1` and no tools, so each compression call is a single, non-agentic turn.
+  </Tab>
+
+  <Tab title="Anthropic API">
+    Set your Anthropic API key to use direct per-token billing. This bypasses the Claude Code subscription and gives you independent rate limits.
+
+    ```env
+    ANTHROPIC_API_KEY=sk-ant-...
+    ```
+
+    **Optional variables:**
+
+    | Variable | Default | Description |
+    |----------|---------|-------------|
+    | `ANTHROPIC_MODEL` | `claude-sonnet-4-20250514` | Override the model |
+    | `ANTHROPIC_BASE_URL` | _(Anthropic default)_ | Proxy or custom endpoint |
+    | `MAX_TOKENS` | `4096` | Maximum output tokens per call |
+
+    ```env
+    # Example: use Haiku for lower cost
+    ANTHROPIC_API_KEY=sk-ant-...
+    ANTHROPIC_MODEL=claude-haiku-4-20250514
+    MAX_TOKENS=2048
+    ```
+  </Tab>
+
+  <Tab title="Gemini">
+    Set your Google Gemini API key. Note that setting `GEMINI_API_KEY` also activates the Gemini embedding provider for vector search, so a single key covers both LLM compression and embeddings.
+
+    ```env
+    GEMINI_API_KEY=AIza...
+    ```
+
+    `GOOGLE_API_KEY` is accepted as an alias, but agentmemory prints a deprecation warning on stderr. Set `GEMINI_API_KEY` explicitly to silence it.
+
+    **Optional variables:**
+
+    | Variable | Default | Description |
+    |----------|---------|-------------|
+    | `GEMINI_MODEL` | `gemini-2.0-flash` | Override the model |
+    | `MAX_TOKENS` | `4096` | Maximum output tokens per call |
+
+    ```env
+    # Example: use a larger model
+    GEMINI_API_KEY=AIza...
+    GEMINI_MODEL=gemini-1.5-pro
+    ```
+
+    The Gemini provider is implemented via the OpenAI-compatible endpoint at `https://generativelanguage.googleapis.com/v1beta/openai/chat/completions`.
+  </Tab>
+
+  <Tab title="OpenRouter">
+    Set your OpenRouter API key to access any model OpenRouter supports — including Anthropic, Google, Meta, Mistral, and others — from a single key.
+
+    ```env
+    OPENROUTER_API_KEY=sk-or-...
+    ```
+
+    **Optional variables:**
+
+    | Variable | Default | Description |
+    |----------|---------|-------------|
+    | `OPENROUTER_MODEL` | `anthropic/claude-sonnet-4-20250514` | Any model on OpenRouter |
+    | `MAX_TOKENS` | `4096` | Maximum output tokens per call |
+
+    ```env
+    # Example: use Gemini Flash via OpenRouter
+    OPENROUTER_API_KEY=sk-or-...
+    OPENROUTER_MODEL=google/gemini-flash-1.5
+    ```
+  </Tab>
+
+  <Tab title="MiniMax">
+    MiniMax has the **highest detection priority** — if `MINIMAX_API_KEY` is set, agentmemory uses it regardless of other keys. The provider uses raw `fetch` calls instead of the Anthropic SDK to avoid `x-stainless-*` headers that MiniMax rejects with HTTP 403.
+
+    ```env
+    MINIMAX_API_KEY=...
+    ```
+
+    **Optional variables:**
+
+    | Variable | Default | Description |
+    |----------|---------|-------------|
+    | `MINIMAX_MODEL` | `MiniMax-M2.7` | Override the model |
+    | `MINIMAX_BASE_URL` | `https://api.minimaxi.com/anthropic` | Custom endpoint |
+    | `MAX_TOKENS` | `4096` | Maximum output tokens |
+
+    <Note>
+      MiniMax-M2.7 requires `MAX_TOKENS` to be at most `800`. Set this explicitly when using the default model:
+
+      ```env
+      MINIMAX_API_KEY=...
+      MAX_TOKENS=800
+      ```
+    </Note>
+  </Tab>
+</Tabs>
+
+---
+
+## Shared configuration
+
+These variables apply to all providers:
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `MAX_TOKENS` | `4096` | Maximum output tokens per LLM call |
+| `AGENTMEMORY_AUTO_COMPRESS` | `false` | Enable per-observation LLM compression |
+
+---
+
+## Fallback chain
+
+You can configure an ordered list of fallback providers. If the primary provider fails (rate limit, network error, etc.), agentmemory tries each fallback in order.
+
+```env
+# Try Anthropic first, fall back to Gemini, then agent-sdk
+ANTHROPIC_API_KEY=sk-ant-...
+FALLBACK_PROVIDERS=gemini,agent-sdk
+```
+
+Valid values for `FALLBACK_PROVIDERS`: `anthropic`, `gemini`, `openrouter`, `agent-sdk`, `minimax` (comma-separated). Providers that don't have a corresponding API key configured are silently skipped.
+
+The fallback chain is wrapped in a circuit breaker — after repeated failures, a provider is marked as unavailable and bypassed until it recovers.
+
+---
+
+## Choosing a provider
+
+<CardGroup cols={2}>
+  <Card title="No API key" icon="user">
+    Use the default agent-sdk fallback. Works immediately with your Claude Code subscription. Avoid pairing with `AGENTMEMORY_AUTO_COMPRESS=true`.
+  </Card>
+  <Card title="Lowest cost" icon="circle-dollar-to-slot">
+    Gemini (`GEMINI_API_KEY`): free tier at 1500 RPM, also activates free Gemini embeddings.
+  </Card>
+  <Card title="Highest quality" icon="star">
+    Anthropic API (`ANTHROPIC_API_KEY`): direct access to Claude Sonnet with independent rate limits.
+  </Card>
+  <Card title="Maximum flexibility" icon="shuffle">
+    OpenRouter (`OPENROUTER_API_KEY`): switch between hundreds of models without changing your key.
+  </Card>
+</CardGroup>

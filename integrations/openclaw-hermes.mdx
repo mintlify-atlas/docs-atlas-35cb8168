@@ -1,0 +1,184 @@
+---
+title: "OpenClaw and Hermes gateway integrations"
+description: "Deep gateway plugin integrations for OpenClaw (4-hook) and Hermes (6-hook) that add pre-LLM context injection, turn capture, and MEMORY.md mirroring."
+---
+
+Both OpenClaw and Hermes support two integration levels. The basic MCP integration takes under a minute and gives you all 44 memory tools. The deep gateway plugin integration hooks directly into each agent's processing loop for automatic pre-LLM context injection, turn-level capture, and tighter memory lifecycle management.
+
+---
+
+## OpenClaw
+
+### Basic MCP integration
+
+<CardGroup cols={2}>
+  <Card title="Basic MCP" icon="plug">
+    Add the MCP server to your OpenClaw config and access all 44 memory tools. Zero code changes.
+  </Card>
+  <Card title="Deep gateway plugin" icon="cpu">
+    Drop the plugin folder into your OpenClaw gateway for 4-hook lifecycle integration, pre-LLM context injection, and automatic tool-use capture.
+  </Card>
+</CardGroup>
+
+Start the memory server:
+
+```bash
+npx @agentmemory/agentmemory
+```
+
+Add the MCP server to your OpenClaw MCP config:
+
+```json
+{
+  "mcpServers": {
+    "agentmemory": {
+      "command": "npx",
+      "args": ["-y", "@agentmemory/mcp"]
+    }
+  }
+}
+```
+
+Restart OpenClaw. Verify with:
+
+```bash
+curl http://localhost:3111/agentmemory/health
+```
+
+### Deep gateway plugin
+
+For richer integration, copy the plugin folder into your OpenClaw gateway's plugins directory:
+
+```bash
+cp -r integrations/openclaw ~/.openclaw/plugins/memory/agentmemory
+```
+
+The plugin auto-detects the running agentmemory server and wires into the OpenClaw agent loop at four points:
+
+| Hook | What it does |
+|------|-------------|
+| `onSessionStart` | Starts a new session on the agentmemory server and injects any returned context into the first turn |
+| `onPreLlmCall` | Injects token-budgeted memories before each LLM call using BM25 + vector + graph fusion |
+| `onPostToolUse` | Records every tool use, error, and decision after execution |
+| `onSessionEnd` | Marks the session complete so raw observations are compressed into structured memory |
+
+Configure the plugin at `~/.openclaw/plugins/memory/agentmemory/config.yaml`:
+
+```yaml
+enabled: true
+base_url: http://localhost:3111
+token_budget: 2000
+min_confidence: 0.5
+fallback_on_error: true
+timeout_ms: 5000
+```
+
+### Quickest setup: paste prompt
+
+Paste this directly into OpenClaw and it runs the full setup:
+
+```
+Install agentmemory for OpenClaw. Run `npx @agentmemory/agentmemory` in a separate terminal to start the memory server on localhost:3111. Then add this to my OpenClaw MCP config so agentmemory is available with all 44 memory tools:
+
+{
+  "mcpServers": {
+    "agentmemory": {
+      "command": "npx",
+      "args": ["-y", "@agentmemory/mcp"]
+    }
+  }
+}
+
+Restart OpenClaw. Verify with `curl http://localhost:3111/agentmemory/health`. Open http://localhost:3113 for the real-time viewer. For deeper 4-hook gateway integration, see integrations/openclaw in the agentmemory repo.
+```
+
+---
+
+## Hermes
+
+### Basic MCP integration
+
+<CardGroup cols={2}>
+  <Card title="Basic MCP" icon="plug">
+    Add the MCP server to `~/.hermes/config.yaml` for access to all 44 memory tools in under 60 seconds.
+  </Card>
+  <Card title="Deep memory provider plugin" icon="brain">
+    Copy the plugin folder for 6-hook integration: pre-LLM context injection, turn capture, MEMORY.md mirroring, and system prompt injection.
+  </Card>
+</CardGroup>
+
+Start the memory server:
+
+```bash
+npx @agentmemory/agentmemory
+```
+
+Add the MCP server to `~/.hermes/config.yaml`:
+
+```yaml
+mcp_servers:
+  agentmemory:
+    command: npx
+    args: ["-y", "@agentmemory/mcp"]
+```
+
+Restart Hermes. Verify with:
+
+```bash
+curl http://localhost:3111/agentmemory/health
+```
+
+### Deep memory provider plugin
+
+For the full integration, copy the plugin folder into your Hermes plugins directory:
+
+```bash
+cp -r integrations/hermes ~/.hermes/plugins/memory/agentmemory
+```
+
+The plugin hooks into the Hermes agent loop at six points:
+
+| Hook | What it does |
+|------|-------------|
+| `prefetch()` | Injects relevant memories before each LLM call using hybrid search |
+| `sync_turn()` | Captures every conversation turn in the background |
+| `on_session_end()` | Marks sessions complete for summarisation and consolidation |
+| `on_pre_compress()` | Re-injects context before Hermes's compaction step |
+| `on_memory_write()` | Mirrors `MEMORY.md` writes to agentmemory's observation store |
+| `system_prompt_block()` | Injects the project profile block at the start of each session |
+
+The plugin reads the following environment variables:
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `AGENTMEMORY_URL` | `http://localhost:3111` | agentmemory server URL |
+| `AGENTMEMORY_SECRET` | (none) | Bearer token for protected instances |
+
+<Note>
+  The Hermes integration adds structured memory on top of Hermes's built-in `MEMORY.md`, `USER.md`, and SQLite FTS5 search. Both systems coexist — agentmemory does not replace Hermes's native memory files.
+</Note>
+
+### Quickest setup: paste prompt
+
+Paste this directly into Hermes and it runs the full setup:
+
+```
+Install agentmemory for Hermes. Run `npx @agentmemory/agentmemory` in a separate terminal to start the memory server on localhost:3111. Then add this to ~/.hermes/config.yaml so Hermes can use agentmemory as an MCP server with all 44 memory tools:
+
+mcp_servers:
+  agentmemory:
+    command: npx
+    args: ["-y", "@agentmemory/mcp"]
+
+Verify with `curl http://localhost:3111/agentmemory/health`. Open http://localhost:3113 for the real-time viewer. For deeper 6-hook memory provider integration (pre-LLM context injection, turn capture, MEMORY.md mirroring, system prompt block), copy integrations/hermes from the agentmemory repo to ~/.hermes/plugins/memory/agentmemory.
+```
+
+---
+
+## Shared memory across agents
+
+Both the OpenClaw and Hermes integrations connect to the same agentmemory server. Memories captured in a Hermes session are searchable in OpenClaw, and vice versa. The same is true for Claude Code, Cursor, Gemini CLI, and any other connected agent.
+
+<Tip>
+  Open `http://localhost:3113` to watch memory being built in real time across all connected agents.
+</Tip>

@@ -1,0 +1,104 @@
+---
+title: "agentmemory: Persistent Memory for AI Agents"
+description: "Persistent memory for AI coding agents. BM25+vector+graph hybrid search, 4-tier consolidation, 44 MCP tools, zero external databases, self-hosted."
+---
+
+agentmemory is a persistent memory engine for AI coding agents. It silently captures every tool use, compresses observations into searchable memory tiers, and injects the right context when the next session starts — so your agent never asks you to re-explain your architecture, preferences, or past decisions.
+
+## The problem
+
+Every AI coding agent forgets everything when the session ends. You waste the first five minutes of every new session re-explaining your stack. Session 1 you set up JWT auth. Session 2 you ask for rate limiting. Without agentmemory, the agent has no idea that auth uses `jose` middleware in `src/middleware/auth.ts`, that your tests cover token validation, or that you chose `jose` over `jsonwebtoken` for Edge compatibility.
+
+With agentmemory, the agent already knows. No re-explaining. No copy-pasting. It just *knows*.
+
+```bash
+npx @agentmemory/agentmemory
+```
+
+## Key stats
+
+<CardGroup cols={3}>
+  <Card title="95.2% retrieval R@5" icon="bullseye">
+    Benchmarked on LongMemEval-S (ICLR 2025, 500 questions). Hybrid BM25 + vector + graph fusion with RRF outperforms keyword-only search by 9 percentage points.
+  </Card>
+  <Card title="92% fewer tokens" icon="bolt">
+    ~1,900 tokens per session versus 22K+ when loading full context. Roughly $10/year versus $500/year with an LLM-summarized approach.
+  </Card>
+  <Card title="44 MCP tools" icon="wrench">
+    The most comprehensive MCP memory toolkit for any agent — plus 6 resources, 3 prompts, and 4 skills. Eight tools visible by default; all 44 unlocked with `AGENTMEMORY_TOOLS=all`.
+  </Card>
+  <Card title="12 auto hooks" icon="bolt-lightning">
+    Every tool use is recorded automatically via hooks. Zero manual effort — no `add()` calls, no annotation, no CLAUDE.md editing.
+  </Card>
+  <Card title="Zero external databases" icon="database">
+    Built on iii-engine's built-in SQLite KV store. No Postgres, no Redis, no Qdrant, no pgvector. One command starts everything.
+  </Card>
+  <Card title="Self-hosted" icon="server">
+    Runs entirely on your machine. API and viewer bind to `127.0.0.1` by default. Your memories never leave your machine unless you configure a remote server.
+  </Card>
+</CardGroup>
+
+## What makes it different
+
+### BM25 + vector + graph hybrid search
+
+Most memory systems use vector search alone. agentmemory fuses three independent retrieval signals with Reciprocal Rank Fusion (RRF, k=60):
+
+- **BM25** — stemmed keyword matching with synonym expansion. Always on, works offline, no API key.
+- **Vector** — cosine similarity over dense embeddings (`all-MiniLM-L6-v2` runs locally for free).
+- **Graph** — knowledge graph traversal via entity matching. Picks up conceptual relationships BM25 and vector both miss.
+
+Results are session-diversified (max 3 results per session) to avoid one noisy session dominating recall.
+
+### 4-tier memory consolidation
+
+Inspired by how the human brain consolidates memory during sleep, agentmemory organizes observations into four tiers:
+
+| Tier | What it stores | Analogy |
+|---|---|---|
+| **Working** | Raw observations from tool use | Short-term memory |
+| **Episodic** | Compressed session summaries | "What happened" |
+| **Semantic** | Extracted facts and patterns | "What I know" |
+| **Procedural** | Workflows and decision patterns | "How to do it" |
+
+Memories decay over time (Ebbinghaus curve). Frequently accessed memories strengthen. Stale memories auto-evict. Contradictions are detected and resolved.
+
+### Zero external dependencies
+
+| Traditional stack | agentmemory uses |
+|---|---|
+| Express.js / Fastify | iii HTTP Triggers |
+| SQLite / Postgres + pgvector | iii KV State + in-memory vector index |
+| SSE / Socket.io | iii Streams (WebSocket) |
+| pm2 / systemd | iii-engine worker management |
+| Prometheus / Grafana | iii OTEL + health monitor |
+
+## agentmemory vs built-in memory
+
+Every AI coding agent ships with built-in memory — Claude Code has `MEMORY.md`, Cursor has notepads, Cline has memory bank. These work like sticky notes. agentmemory is the searchable database behind the sticky notes.
+
+| | Built-in (CLAUDE.md) | agentmemory |
+|---|---|---|
+| Scale | 200-line cap | Unlimited |
+| Search | Loads everything into context | BM25 + vector + graph (top-K only) |
+| Token cost | 22K+ tokens at 240 observations | ~1,900 tokens (92% less) |
+| Cross-agent | Per-agent files | MCP + REST (any agent) |
+| Coordination | None | Leases, signals, actions, routines |
+| Observability | Read files manually | Real-time viewer on port 3113 |
+
+## Explore the docs
+
+<CardGroup cols={2}>
+  <Card title="Quickstart" icon="rocket" href="/quickstart">
+    Get agentmemory running in 30 seconds and verify memory recall is working.
+  </Card>
+  <Card title="How it works" icon="brain" href="/how-it-works">
+    Understand the memory pipeline, 4-tier consolidation, hybrid search, and privacy filtering.
+  </Card>
+  <Card title="Claude Code integration" icon="code" href="/integrations/claude-code">
+    Full integration with 12 hooks, 4 skills, and auto-wired MCP via `.mcp.json`.
+  </Card>
+  <Card title="MCP tools reference" icon="plug" href="/api/mcp-overview">
+    All 44 MCP tools, 6 resources, 3 prompts, and 4 skills documented in full.
+  </Card>
+</CardGroup>

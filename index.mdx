@@ -1,97 +1,99 @@
 ---
-title: "Introduction"
-description: "Welcome to the new home for your documentation"
+title: "agentmemory: Persistent Memory for AI Coding Agents"
+description: "Give your AI coding agent persistent memory across sessions. agentmemory auto-captures tool use and retrieves it with BM25 + vector + graph hybrid search."
 ---
 
-## Setting up
+agentmemory is a persistent memory engine for AI coding agents. It silently captures every tool use across your sessions, compresses observations into searchable memory, and injects the right context when the next session starts — so your agent never asks you to re-explain your architecture, preferences, or past decisions.
 
-Get your documentation site up and running in minutes.
+One command starts the server. Works with Claude Code, Cursor, Gemini CLI, OpenCode, Codex, Cline, and any agent that speaks MCP or HTTP.
 
-<Card
-  title="Start here"
-  icon="rocket"
-  href="/quickstart"
-  horizontal
->
-  Follow our three step quickstart guide.
-</Card>
+```bash
+npx @agentmemory/agentmemory
+```
 
-## Make it yours
-
-Design a docs site that looks great and empowers your users.
-
-<Columns cols={2}>
-  <Card
-    title="Edit locally"
-    icon="pen-to-square"
-    href="/development"
-  >
-    Edit your docs locally and preview them in real time.
+<CardGroup cols={2}>
+  <Card title="Quickstart" icon="rocket" href="/quickstart">
+    Get agentmemory running in 30 seconds and verify memory recall is working.
   </Card>
-  <Card
-    title="Customize your site"
-    icon="palette"
-    href="/essentials/settings"
-  >
-    Customize the design and colors of your site to match your brand.
+  <Card title="How it works" icon="brain" href="/how-it-works">
+    Understand the 4-tier memory pipeline, hybrid search, and automatic hook capture.
   </Card>
-    <Card
-    title="Set up navigation"
-    icon="map"
-    href="/essentials/navigation"
-  >
-    Organize your docs to help users find what they need and succeed with your product.
+  <Card title="Agent integrations" icon="plug" href="/integrations/claude-code">
+    Connect agentmemory to Claude Code, Cursor, Gemini CLI, OpenCode, and more.
   </Card>
-  <Card
-    title="API documentation"
-    icon="terminal"
-    href="/api-reference/introduction"
-  >
-    Auto-generate API documentation from OpenAPI specifications.
+  <Card title="MCP tools reference" icon="wrench" href="/api/mcp-overview">
+    Explore all 44 MCP tools, 6 resources, 3 prompts, and 4 skills.
   </Card>
-</Columns>
+</CardGroup>
 
-## Create beautiful pages
+## Why agentmemory?
 
-Everything you need to create world-class documentation.
+Every AI coding agent forgets everything when the session ends. You waste the first five minutes of every new session re-explaining your stack, preferences, and past decisions. agentmemory eliminates this entirely.
 
-<Columns cols={2}>
-  <Card
-    title="Write with MDX"
-    icon="pen-fancy"
-    href="/essentials/markdown"
-  >
-    Use MDX to style your docs pages.
+<CardGroup cols={3}>
+  <Card title="95.2% retrieval R@5" icon="bullseye">
+    Benchmarked on LongMemEval-S (ICLR 2025, 500 questions). Hybrid BM25 + vector + graph fusion outperforms keyword-only search.
   </Card>
-  <Card
-    title="Code samples"
-    icon="code"
-    href="/essentials/code"
-  >
-    Add sample code to demonstrate how to use your product.
+  <Card title="92% fewer tokens" icon="bolt">
+    ~1,900 tokens per session versus 22K+ tokens when loading full context. Roughly $10/year versus $500/year.
   </Card>
-  <Card
-    title="Images"
-    icon="image"
-    href="/essentials/images"
-  >
-    Display images and other media.
+  <Card title="Zero external databases" icon="database">
+    Built on iii-engine's built-in SQLite KV store. No Postgres, no Redis, no Qdrant required.
   </Card>
-  <Card
-    title="Reusable snippets"
-    icon="recycle"
-    href="/essentials/reusable-snippets"
-  >
-    Write once and reuse across your docs.
-  </Card>
-</Columns>
+</CardGroup>
 
-## Need inspiration?
+## Get started
 
-<Card
-  title="See complete examples"
-  icon="stars"
-  href="https://mintlify.com/customers"
->
-  Browse our showcase of exceptional documentation sites.
-</Card>
+<Steps>
+  <Step title="Start the memory server">
+    Run the server with a single npx command — no installation required.
+    ```bash
+    npx @agentmemory/agentmemory
+    ```
+  </Step>
+  <Step title="Connect your agent">
+    Add the MCP config to your agent. For most agents (Cursor, Claude Desktop, Cline):
+    ```json
+    {
+      "mcpServers": {
+        "agentmemory": {
+          "command": "npx",
+          "args": ["-y", "@agentmemory/mcp"]
+        }
+      }
+    }
+    ```
+  </Step>
+  <Step title="Verify it's working">
+    Check the health endpoint and open the real-time viewer.
+    ```bash
+    curl http://localhost:3111/agentmemory/health
+    open http://localhost:3113
+    ```
+  </Step>
+  <Step title="Try the demo">
+    Seed sample data to see semantic recall in action.
+    ```bash
+    npx @agentmemory/agentmemory demo
+    ```
+  </Step>
+</Steps>
+
+## Works with every agent
+
+agentmemory connects to any agent that supports MCP or REST. All agents share the same memory server.
+
+<CardGroup cols={2}>
+  <Card title="Claude Code" icon="code" href="/integrations/claude-code">
+    Full integration with 12 hooks, 4 skills, and auto-wired MCP via `.mcp.json`.
+  </Card>
+  <Card title="Cursor, Gemini CLI, Codex" icon="terminal" href="/integrations/cursor-and-others">
+    Connect via MCP server config. One server, memories shared across all agents.
+  </Card>
+  <Card title="OpenClaw & Hermes" icon="network-wired" href="/integrations/openclaw-hermes">
+    Deep gateway plugin integration with pre-LLM context injection and turn capture.
+  </Card>
+  <Card title="Any agent via REST" icon="globe" href="/integrations/rest-api-agents">
+    104 REST endpoints on port 3111. Works with Aider and any HTTP-capable agent.
+  </Card>
+</CardGroup>

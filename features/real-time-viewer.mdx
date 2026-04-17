@@ -1,0 +1,114 @@
+---
+title: "Real-time memory viewer on port 3113"
+description: "Built-in web UI on port 3113 for monitoring live memory capture, browsing sessions, searching stored memories, and visualizing the knowledge graph."
+---
+
+Every observation agentmemory captures is streamed to a built-in web interface on port 3113 the moment it is written to the KV store. You can watch your agent's memory build in real time, browse past sessions, run searches against stored memories, visualize the knowledge graph, and inspect the health of your embedding provider and circuit breakers — all without leaving the browser.
+
+## Opening the viewer
+
+The viewer starts automatically when the main agentmemory server starts. No extra command is needed.
+
+```bash
+open http://localhost:3113
+```
+
+<Note>
+  The viewer server binds to `127.0.0.1` only. It is not accessible from other machines on your network unless you explicitly set up a reverse proxy.
+</Note>
+
+## What the viewer shows
+
+<CardGroup cols={2}>
+  <Card title="Live observation stream" icon="activity">
+    A real-time feed of every observation as it is captured. Each entry shows the hook type, tool name, sanitized input/output, and the compression result (synthetic or LLM). New entries appear without refreshing.
+  </Card>
+  <Card title="Session explorer" icon="folder-open">
+    Browse all past sessions ordered by recency. Select a session to see its full observation list, session metadata, and the context that was injected at session start.
+  </Card>
+  <Card title="Memory browser" icon="search">
+    Search and inspect compressed observations and consolidated memories. Filter by type (file_read, decision, bug, etc.), importance score, or concept tags. Expand any result to see its full facts, narrative, and source observation IDs.
+  </Card>
+  <Card title="Knowledge graph" icon="share-2">
+    Visual graph of entities and their relationships extracted from your observations. Nodes represent files, functions, concepts, and people. Edges show how they relate. Click any node to see the observations that sourced it.
+  </Card>
+  <Card title="Health dashboard" icon="heart-pulse">
+    Circuit breaker state, embedding provider status, LLM provider latency, and KV store metrics. Shows the last recorded health check result for each subsystem so you can spot degraded providers at a glance.
+  </Card>
+</CardGroup>
+
+## How the viewer receives live data
+
+The viewer is served by a dedicated HTTP server (`src/viewer/server.ts`) that listens on port 3113. It proxies all API requests to the REST server on port 3111, injecting the `Authorization` header automatically when `AGENTMEMORY_SECRET` is configured.
+
+Observation events are pushed over the iii-engine stream (`mem-live`) to the `viewer` group. Both raw and compressed events are emitted:
+
+```typescript
+// src/functions/observe.ts — raw event to viewer stream
+await sdk.trigger({
+  function_id: "stream::send",
+  payload: {
+    stream_name: STREAM.name,
+    group_id: STREAM.viewerGroup,   // "viewer"
+    id: `raw-${obsId}`,
+    type: "raw_observation",
+    data: { type: "raw", observation: raw, sessionId: payload.sessionId },
+  },
+  action: TriggerAction.Void(),
+});
+```
+
+Once compression completes (synthetic or LLM), a second event with `type: "compressed_observation"` is emitted to the same group, and the viewer updates the entry in place.
+
+## Security
+
+The viewer is hardened by default with three security controls:
+
+<Steps>
+  <Step title="Localhost binding">
+    The server calls `server.listen(port, "127.0.0.1", ...)` — it will not accept connections from any interface other than loopback. This is not configurable without modifying `src/viewer/server.ts` directly.
+  </Step>
+  <Step title="Per-response CSP nonce">
+    Every HTML response includes a Content-Security-Policy header with a freshly generated cryptographic nonce. Inline scripts must carry this nonce to execute. The nonce is generated at render time by `createViewerNonce()` and injected via `renderViewerDocument()`.
+
+    ```typescript
+    // src/viewer/document.ts
+    const nonce = createViewerNonce();
+    return {
+      found: true,
+      html: template.replaceAll(VIEWER_NONCE_PLACEHOLDER, nonce),
+      csp: buildViewerCsp(nonce),
+    };
+    ```
+  </Step>
+  <Step title="Inline handler attribute blocking">
+    The CSP header includes `script-src-attr 'none'`, which prevents any inline event handler attributes (e.g., `onclick="..."`) from executing. Only scripts with the correct nonce are allowed.
+  </Step>
+</Steps>
+
+### Bearer token authentication
+
+The `/agentmemory/viewer` REST endpoint follows the same `AGENTMEMORY_SECRET` bearer-token rules as all other protected endpoints. When the viewer server proxies a request to the REST API, it automatically injects `Authorization: Bearer <secret>` if a secret is configured:
+
+```typescript
+// src/viewer/server.ts — auth injection
+const headers: Record<string, string> = {};
+if (secret) {
+  headers["Authorization"] = `Bearer ${secret}`;
+}
+```
+
+This means you can set `AGENTMEMORY_SECRET` and the viewer will continue to work — you do not need to manually provide the token in the browser.
+
+<Info>
+  CORS is restricted to `http://localhost:3111`, `http://localhost:3113`, `http://127.0.0.1:3111`, and `http://127.0.0.1:3113` by default. Override with `VIEWER_ALLOWED_ORIGINS` (comma-separated) if you need to access the viewer from a different port during development.
+</Info>
+
+## Viewer routes
+
+| Path | Description |
+|---|---|
+| `/` | Main viewer UI |
+| `/viewer` | Alias for the main UI |
+| `/agentmemory/viewer` | REST-served alias; follows `AGENTMEMORY_SECRET` rules |
+| `/*` | All other paths are proxied to the REST API on port 3111 |

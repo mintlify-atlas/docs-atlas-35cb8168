@@ -1,0 +1,216 @@
+---
+title: "Connect agentmemory to Cursor and other agents"
+description: "Add agentmemory to Cursor, Gemini CLI, Codex CLI, OpenCode, Cline, Goose, Claude Desktop, Windsurf, Roo Code, and Aider using MCP or REST."
+---
+
+Every agent that speaks MCP or HTTP can share the same agentmemory server. Start the server once and all your agents — Cursor, Gemini CLI, OpenCode, Cline, and more — read from and write to the same memory store. Decisions made in one tool are available the next time you open a different one.
+
+## Start the memory server
+
+Run this in a dedicated terminal before configuring any agent. Keep it running.
+
+```bash
+npx @agentmemory/agentmemory
+```
+
+The REST API binds to `127.0.0.1:3111`. The real-time viewer starts on port `3113`.
+
+## Agent configurations
+
+<Tabs>
+  <Tab title="Cursor">
+    Add the MCP server to `~/.cursor/mcp.json`:
+
+    ```json
+    {
+      "mcpServers": {
+        "agentmemory": {
+          "command": "npx",
+          "args": ["-y", "@agentmemory/mcp"]
+        }
+      }
+    }
+    ```
+
+    Restart Cursor. agentmemory's tools appear in the MCP tools panel.
+  </Tab>
+
+  <Tab title="Gemini CLI">
+    Run this one-liner to register agentmemory as an MCP server:
+
+    ```bash
+    gemini mcp add agentmemory -- npx -y @agentmemory/mcp
+    ```
+
+    Gemini CLI saves the config automatically. No manual file edits required.
+  </Tab>
+
+  <Tab title="Codex CLI">
+    Add to `.codex/config.yaml` in your project root (or `~/.codex/config.yaml` for global config):
+
+    ```yaml
+    mcp_servers:
+      agentmemory:
+        command: npx
+        args: ["-y", "@agentmemory/mcp"]
+    ```
+
+    Restart Codex CLI to pick up the change.
+  </Tab>
+
+  <Tab title="OpenCode">
+    Add to `opencode.json` in your project root:
+
+    ```json
+    {
+      "mcp": {
+        "agentmemory": {
+          "type": "local",
+          "command": ["npx", "-y", "@agentmemory/mcp"],
+          "enabled": true
+        }
+      }
+    }
+    ```
+
+    OpenCode picks up the config on next launch.
+  </Tab>
+
+  <Tab title="Cline / Goose / Kilo Code">
+    All three agents use a similar MCP server config block. Add the following via the agent's settings UI or config file:
+
+    ```json
+    {
+      "mcpServers": {
+        "agentmemory": {
+          "command": "npx",
+          "args": ["-y", "@agentmemory/mcp"]
+        }
+      }
+    }
+    ```
+
+    - **Cline**: Settings → MCP Servers → Add server
+    - **Goose**: Settings → Extensions → MCP
+    - **Kilo Code**: Settings → MCP → Add
+  </Tab>
+
+  <Tab title="Claude Desktop">
+    Add to `claude_desktop_config.json`:
+
+    - **macOS**: `~/Library/Application Support/Claude/claude_desktop_config.json`
+    - **Windows**: `%APPDATA%\Claude\claude_desktop_config.json`
+
+    ```json
+    {
+      "mcpServers": {
+        "agentmemory": {
+          "command": "npx",
+          "args": ["-y", "@agentmemory/mcp"]
+        }
+      }
+    }
+    ```
+
+    Restart Claude Desktop to apply.
+  </Tab>
+
+  <Tab title="Windsurf">
+    Add to Windsurf's MCP config file (typically `~/.windsurf/mcp.json` or via Settings → MCP Servers):
+
+    ```json
+    {
+      "mcpServers": {
+        "agentmemory": {
+          "command": "npx",
+          "args": ["-y", "@agentmemory/mcp"]
+        }
+      }
+    }
+    ```
+
+    Reload Windsurf to activate.
+  </Tab>
+
+  <Tab title="Roo Code">
+    Add via Roo Code's Settings → MCP Servers panel, or directly in its config file:
+
+    ```json
+    {
+      "mcpServers": {
+        "agentmemory": {
+          "command": "npx",
+          "args": ["-y", "@agentmemory/mcp"]
+        }
+      }
+    }
+    ```
+
+    Restart Roo Code to apply.
+  </Tab>
+
+  <Tab title="Aider">
+    Aider does not support MCP natively. Use the REST API directly instead:
+
+    ```bash
+    # Search memory before starting a session
+    curl -X POST http://localhost:3111/agentmemory/smart-search \
+      -H "Content-Type: application/json" \
+      -d '{"query": "auth middleware"}'
+
+    # Save an observation after a session
+    curl -X POST http://localhost:3111/agentmemory/observe \
+      -H "Content-Type: application/json" \
+      -d '{"content": "Fixed N+1 query in user list endpoint using Prisma include{}"}'
+    ```
+
+    See the [REST API guide](/integrations/rest-api-agents) for the full endpoint reference.
+  </Tab>
+</Tabs>
+
+## Standalone MCP mode
+
+If you only need the MCP interface and do not need the REST API, viewer, or background cron jobs, you can run the MCP server in standalone mode. This is also the lightest option on Windows if you do not have the `iii-engine` binary installed.
+
+```bash
+npx -y @agentmemory/agentmemory mcp   # canonical form
+npx -y @agentmemory/mcp               # shim package alias
+```
+
+Both commands start the same stdio MCP server. Use either in the `command`/`args` config blocks shown above.
+
+## Extended tools
+
+By default, agentmemory exposes 8 MCP tools to keep the tool list concise. Set `AGENTMEMORY_TOOLS=all` in `~/.agentmemory/.env` to expose all 44 tools, including knowledge graph traversal, team sharing, governance deletion, multi-agent leases, and signals:
+
+```env
+AGENTMEMORY_TOOLS=all
+```
+
+## Verify and explore
+
+After configuring any agent, confirm the server is reachable:
+
+```bash
+curl http://localhost:3111/agentmemory/health
+```
+
+Expected response:
+
+```json
+{"status": "healthy", "service": "agentmemory"}
+```
+
+Open the real-time viewer to watch observations being captured as you work:
+
+```
+http://localhost:3113
+```
+
+## 32+ agents via skillkit
+
+For agents that support skillkit, a single command installs the agentmemory skill across all of them:
+
+```bash
+npx skillkit install agentmemory
+```

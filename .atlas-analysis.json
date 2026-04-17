@@ -1,0 +1,120 @@
+{
+  "projectType": "sdk-library",
+  "projectName": "agentmemory",
+  "projectDescription": "Persistent memory engine for AI coding agents that automatically captures session context, provides hybrid semantic search, and injects relevant history across any MCP or REST-compatible agent.",
+  "theme": "luma",
+  "primaryColor": "#242b2c",
+  "lightColor": null,
+  "darkColor": null,
+  "navigation": {
+    "tabs": [
+      {
+        "tab": "Documentation",
+        "groups": [
+          {
+            "group": "Get Started",
+            "pages": [
+              "introduction",
+              "quickstart",
+              "how-it-works"
+            ]
+          },
+          {
+            "group": "Agent Integrations",
+            "pages": [
+              "integrations/claude-code",
+              "integrations/cursor-and-others",
+              "integrations/openclaw-hermes",
+              "integrations/rest-api-agents"
+            ]
+          },
+          {
+            "group": "Configuration",
+            "pages": [
+              "configuration/environment-variables",
+              "configuration/llm-providers",
+              "configuration/embedding-providers"
+            ]
+          },
+          {
+            "group": "Core Features",
+            "pages": [
+              "features/memory-pipeline",
+              "features/hybrid-search",
+              "features/memory-lifecycle",
+              "features/team-memory",
+              "features/real-time-viewer"
+            ]
+          },
+          {
+            "group": "Benchmarks",
+            "pages": [
+              "benchmarks/overview",
+              "benchmarks/vs-competitors"
+            ]
+          }
+        ]
+      },
+      {
+        "tab": "API Reference",
+        "groups": [
+          {
+            "group": "MCP Tools",
+            "pages": [
+              "api/mcp-overview",
+              "api/mcp-core-tools",
+              "api/mcp-extended-tools",
+              "api/mcp-resources-prompts"
+            ]
+          },
+          {
+            "group": "REST API",
+            "pages": [
+              "api/rest-overview",
+              "api/rest-sessions",
+              "api/rest-memory",
+              "api/rest-search",
+              "api/rest-advanced"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "keyFeatures": [
+    "Automatic memory capture via 12 agent hooks — zero manual effort",
+    "Hybrid search combining BM25 keyword, vector similarity, and knowledge graph traversal with RRF fusion",
+    "4-tier memory consolidation: Working → Episodic → Semantic → Procedural",
+    "44 MCP tools and 104 REST endpoints compatible with any MCP client",
+    "Zero external database dependencies — powered by iii-engine's built-in SQLite KV store",
+    "Real-time memory viewer on port 3113 with live observation stream",
+    "Memory lifecycle with confidence scoring, decay (Ebbinghaus curve), and auto-eviction",
+    "Team memory with namespaced shared/private namespaces across members",
+    "Privacy-first: API keys and secrets stripped before storage",
+    "Self-hosted by default — no cloud required"
+  ],
+  "publicApiSurface": [
+    "npx @agentmemory/agentmemory — start the memory server",
+    "npx @agentmemory/agentmemory mcp — standalone MCP server",
+    "npx @agentmemory/agentmemory demo — seed sample data and test recall",
+    "npx @agentmemory/agentmemory upgrade — update runtime",
+    "memory_recall — search past session observations",
+    "memory_save — explicitly save insight or decision",
+    "memory_smart_search — hybrid semantic + keyword search",
+    "memory_sessions — list recent sessions",
+    "memory_profile — project profile (concepts, files, patterns)",
+    "memory_consolidate — run 4-tier consolidation",
+    "memory_governance_delete — delete with audit trail",
+    "memory_signal_send / memory_signal_read — inter-agent messaging",
+    "memory_lease — exclusive action leases for multi-agent coordination",
+    "memory_team_share / memory_team_feed — team memory sharing",
+    "POST /agentmemory/observe — capture observation",
+    "POST /agentmemory/smart-search — hybrid search",
+    "POST /agentmemory/session/start — start session and get context",
+    "POST /agentmemory/session/end — end session",
+    "POST /agentmemory/remember — save to long-term memory",
+    "GET /agentmemory/health — health check",
+    "GET /agentmemory/profile — project profile",
+    "GET /agentmemory/export — export all memory data"
+  ]
+}

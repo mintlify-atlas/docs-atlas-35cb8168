@@ -1,0 +1,153 @@
+---
+title: "MCP tools overview for agentmemory"
+description: "agentmemory provides 44 MCP tools, 6 resources, 3 prompts, and 4 skills via a stdio MCP server compatible with Cursor, Claude Code, and any MCP client."
+---
+
+agentmemory's MCP server gives any AI coding agent structured access to persistent memory. It ships 44 tools covering everything from basic recall to multi-agent coordination, plus 6 URI-addressable resources, 3 prompt templates, and 4 slash-command skills for Claude Code. All tools operate against the same shared memory store, so every agent that connects sees the same history.
+
+## Starting the MCP server
+
+**Option A — full engine with MCP included (recommended):**
+
+```bash
+npx @agentmemory/agentmemory
+```
+
+The full engine starts the memory server on port 3111, the real-time viewer on port 3113, and the MCP stdio server in the same process.
+
+**Option B — standalone MCP only:**
+
+If you only need MCP tools without the REST API or viewer, run the standalone shim:
+
+```bash
+npx -y @agentmemory/agentmemory mcp
+# or
+npx -y @agentmemory/mcp
+```
+
+## MCP config
+
+**Most agents** (Cursor, Claude Desktop, Cline, Goose, etc.):
+
+```json
+{
+  "mcpServers": {
+    "agentmemory": {
+      "command": "npx",
+      "args": ["-y", "@agentmemory/mcp"]
+    }
+  }
+}
+```
+
+**OpenCode** (`opencode.json`):
+
+```json
+{
+  "mcp": {
+    "agentmemory": {
+      "type": "local",
+      "command": ["npx", "-y", "@agentmemory/mcp"],
+      "enabled": true
+    }
+  }
+}
+```
+
+## Controlling which tools are visible
+
+By default, only the 8 essential tools are exposed to the agent. This keeps the tool list short and avoids cluttering the agent's context window. Set `AGENTMEMORY_TOOLS=all` to expose all 44 tools.
+
+Add the variable to `~/.agentmemory/.env`:
+
+```bash
+# ~/.agentmemory/.env
+
+# Default: expose 8 essential tools
+AGENTMEMORY_TOOLS=core
+
+# Expose all 44 tools
+AGENTMEMORY_TOOLS=all
+```
+
+**Essential tools (visible by default):**
+
+| Tool | Purpose |
+|------|---------|
+| `memory_save` | Save insights, decisions, and patterns |
+| `memory_recall` | Search past session observations |
+| `memory_consolidate` | Run 4-tier memory consolidation |
+| `memory_smart_search` | Hybrid semantic + keyword search |
+| `memory_sessions` | List recent sessions |
+| `memory_diagnose` | Health checks across all subsystems |
+| `memory_lesson_save` | Save a lesson with confidence scoring |
+| `memory_reflect` | Synthesize higher-order insights from the graph |
+
+## Tool categories
+
+| Category | Tools | Availability |
+|----------|-------|-------------|
+| Recall & search | `memory_recall`, `memory_smart_search`, `memory_file_history` | Core |
+| Saving & compression | `memory_save`, `memory_compress_file`, `memory_lesson_save` | Core |
+| Sessions & patterns | `memory_sessions`, `memory_patterns`, `memory_profile` | Core |
+| Graph & relations | `memory_relations`, `memory_graph_query`, `memory_timeline` | Core / Extended |
+| Consolidation & export | `memory_consolidate`, `memory_export`, `memory_snapshot_create` | Core / Extended |
+| Lessons & insights | `memory_lesson_save`, `memory_lesson_recall`, `memory_reflect`, `memory_insight_list` | Core / Extended |
+| Obsidian export | `memory_obsidian_export` | Extended |
+| Team & governance | `memory_team_share`, `memory_team_feed`, `memory_audit`, `memory_governance_delete` | Extended |
+| Actions & workflow | `memory_action_create`, `memory_action_update`, `memory_frontier`, `memory_next` | Extended |
+| Multi-agent coordination | `memory_lease`, `memory_signal_send`, `memory_signal_read`, `memory_mesh_sync` | Extended |
+| Sentinels & checkpoints | `memory_sentinel_create`, `memory_sentinel_trigger`, `memory_checkpoint` | Extended |
+| Sketches & crystals | `memory_sketch_create`, `memory_sketch_promote`, `memory_crystallize` | Extended |
+| Diagnostics & repair | `memory_diagnose`, `memory_heal` | Core / Extended |
+| Faceted search | `memory_facet_tag`, `memory_facet_query` | Extended |
+| Provenance | `memory_verify` | Extended |
+| MEMORY.md bridge | `memory_claude_bridge_sync` | Extended |
+
+## Resources
+
+Resources are accessed by URI and return JSON. They are read-only.
+
+| URI | Description |
+|-----|-------------|
+| `agentmemory://status` | Health status, session count, and memory count |
+| `agentmemory://project/{name}/profile` | Per-project top concepts, file patterns, and activity |
+| `agentmemory://project/{name}/recent` | Last 5 session summaries for a project |
+| `agentmemory://memories/latest` | Top 10 latest active memories with type and strength |
+| `agentmemory://graph/stats` | Node and edge counts by type in the knowledge graph |
+| `agentmemory://team/{id}/profile` | Team memory profile with shared concepts and patterns |
+
+## Prompts
+
+Prompts are pre-built message templates your agent can invoke by name.
+
+| Prompt | Description |
+|--------|-------------|
+| `recall_context` | Search observations and memories for a given task description |
+| `session_handoff` | Generate a handoff summary from a specific session ID |
+| `detect_patterns` | Analyze recurring patterns across sessions for a project |
+
+## Skills (Claude Code)
+
+Skills are slash commands available when the agentmemory plugin is installed in Claude Code.
+
+| Skill | Description |
+|-------|-------------|
+| `/recall` | Search memory for relevant context |
+| `/remember` | Save an insight or decision to long-term memory |
+| `/session-history` | List recent session summaries |
+| `/forget` | Delete observations or entire sessions |
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="Core tools reference" icon="wrench" href="/api/mcp-core-tools">
+    Detailed parameters and examples for the 8 essential tools available by default.
+  </Card>
+  <Card title="Extended tools reference" icon="sliders" href="/api/mcp-extended-tools">
+    All 44 tools including advanced memory management, multi-agent coordination, and governance.
+  </Card>
+  <Card title="Resources, prompts, and skills" icon="database" href="/api/mcp-resources-prompts">
+    URI-based resources, prompt templates, and Claude Code slash commands.
+  </Card>
+</CardGroup>

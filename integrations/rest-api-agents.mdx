@@ -1,0 +1,221 @@
+---
+title: "Connect any agent via the REST API"
+description: "Use agentmemory's 104-endpoint REST API to integrate any agent — including Aider — with full session, search, observation, and export capabilities."
+---
+
+Every feature in agentmemory is available over HTTP. The REST API exposes 104 endpoints on port `3111` and binds to `127.0.0.1` by default, so no external network access is required. Any agent that can make HTTP requests — including Aider, custom scripts, and CI pipelines — can participate in the shared memory store.
+
+## Start the server
+
+```bash
+npx @agentmemory/agentmemory
+```
+
+The API is available at `http://localhost:3111` once the server reports healthy.
+
+## Authentication
+
+By default, all endpoints are unauthenticated. Set `AGENTMEMORY_SECRET` in `~/.agentmemory/.env` to require a bearer token on all protected endpoints:
+
+```env
+AGENTMEMORY_SECRET=your-secret-here
+```
+
+Pass the token on every request:
+
+```bash
+curl -H "Authorization: Bearer your-secret-here" \
+  http://localhost:3111/agentmemory/health
+```
+
+<Note>
+  The `/agentmemory/health` endpoint is always public regardless of `AGENTMEMORY_SECRET`. Mesh sync endpoints require `AGENTMEMORY_SECRET` on both peers.
+</Note>
+
+## Key endpoints
+
+### Health check
+
+Confirm the server is running and get version and health details:
+
+```bash
+curl http://localhost:3111/agentmemory/health
+```
+
+```json
+{
+  "status": "healthy",
+  "service": "agentmemory",
+  "version": "0.8.12"
+}
+```
+
+### Start a session
+
+Register a new session so subsequent observations are grouped correctly:
+
+```bash
+curl -X POST http://localhost:3111/agentmemory/session/start \
+  -H "Content-Type: application/json" \
+  -d '{"sessionId": "ses_my_session", "project": "/path/to/project"}'
+```
+
+When `AGENTMEMORY_INJECT_CONTEXT=true` is set, this endpoint also returns a `context` field containing relevant past memories for the project.
+
+### Save an observation
+
+Capture a raw observation from a tool use, decision, or event:
+
+```bash
+curl -X POST http://localhost:3111/agentmemory/observe \
+  -H "Content-Type: application/json" \
+  -d '{"content": "Fixed N+1 query in user list endpoint by adding include{} to Prisma query"}'
+```
+
+Observations are SHA-256 deduplicated within a 5-minute window and privacy-filtered before storage.
+
+### Smart search
+
+Run a hybrid BM25 + vector + knowledge graph search across all memory:
+
+```bash
+curl -X POST http://localhost:3111/agentmemory/smart-search \
+  -H "Content-Type: application/json" \
+  -d '{"query": "auth middleware"}'
+```
+
+Returns ranked results fused with Reciprocal Rank Fusion (RRF), with a maximum of 3 results per session for diversity.
+
+### Save to long-term memory
+
+Persist a fact, decision, or pattern directly into long-term memory, bypassing the working-observation queue:
+
+```bash
+curl -X POST http://localhost:3111/agentmemory/remember \
+  -H "Content-Type: application/json" \
+  -d '{"content": "JWT auth uses jose middleware in src/middleware/auth.ts"}'
+```
+
+### Get the project profile
+
+Retrieve the computed project profile — top concepts, files, patterns, and recent decisions:
+
+```bash
+curl http://localhost:3111/agentmemory/profile
+```
+
+### Export all memory
+
+Export the full memory store as JSON for backup, migration, or offline analysis:
+
+```bash
+curl http://localhost:3111/agentmemory/export
+```
+
+## Full endpoint reference
+
+<AccordionGroup>
+  <Accordion title="Session endpoints">
+    | Method | Path | Description |
+    |--------|------|-------------|
+    | `POST` | `/agentmemory/session/start` | Start session and optionally get context |
+    | `POST` | `/agentmemory/session/end` | End session and trigger consolidation |
+  </Accordion>
+
+  <Accordion title="Memory endpoints">
+    | Method | Path | Description |
+    |--------|------|-------------|
+    | `POST` | `/agentmemory/observe` | Capture a raw observation |
+    | `POST` | `/agentmemory/remember` | Save directly to long-term memory |
+    | `POST` | `/agentmemory/forget` | Delete observations with audit trail |
+    | `POST` | `/agentmemory/smart-search` | Hybrid BM25 + vector + graph search |
+    | `POST` | `/agentmemory/context` | Generate a context block for a query |
+    | `POST` | `/agentmemory/enrich` | File context enrichment |
+    | `GET`  | `/agentmemory/profile` | Project profile |
+    | `GET`  | `/agentmemory/export` | Export all memory as JSON |
+    | `POST` | `/agentmemory/import` | Import from JSON |
+  </Accordion>
+
+  <Accordion title="Knowledge graph endpoints">
+    | Method | Path | Description |
+    |--------|------|-------------|
+    | `POST` | `/agentmemory/graph/query` | Knowledge graph traversal query |
+  </Accordion>
+
+  <Accordion title="Team and audit endpoints">
+    | Method | Path | Description |
+    |--------|------|-------------|
+    | `POST` | `/agentmemory/team/share` | Share memory with team members |
+    | `GET`  | `/agentmemory/audit` | Audit trail of all operations |
+  </Accordion>
+
+  <Accordion title="Health and diagnostics">
+    | Method | Path | Description |
+    |--------|------|-------------|
+    | `GET`  | `/agentmemory/health` | Health check (always public) |
+    | `GET`  | `/agentmemory/livez` | Liveness probe |
+  </Accordion>
+</AccordionGroup>
+
+The full list of all 104 endpoints is defined in [`src/triggers/api.ts`](https://github.com/rohitg00/agentmemory/blob/main/src/triggers/api.ts).
+
+## Aider integration
+
+Aider does not support MCP, so it connects to agentmemory exclusively through the REST API. A typical workflow looks like this:
+
+<Steps>
+  <Step title="Search memory before starting">
+    Pull relevant context for the task you're about to work on:
+
+    ```bash
+    curl -X POST http://localhost:3111/agentmemory/smart-search \
+      -H "Content-Type: application/json" \
+      -d '{"query": "rate limiting implementation"}'
+    ```
+
+    Paste the returned context into your Aider session or use it to prime your initial prompt.
+  </Step>
+
+  <Step title="Save observations during the session">
+    After making significant changes or decisions, capture them:
+
+    ```bash
+    curl -X POST http://localhost:3111/agentmemory/observe \
+      -H "Content-Type: application/json" \
+      -d '{"content": "Added token bucket rate limiter in src/middleware/rate-limit.ts, 100 req/min default"}'
+    ```
+  </Step>
+
+  <Step title="Save key decisions to long-term memory">
+    For architectural decisions or patterns you want to persist across many sessions:
+
+    ```bash
+    curl -X POST http://localhost:3111/agentmemory/remember \
+      -H "Content-Type: application/json" \
+      -d '{"content": "Rate limiting uses token bucket algorithm with Redis for distributed prod, in-memory for dev"}'
+    ```
+  </Step>
+</Steps>
+
+## 32+ agents via skillkit
+
+For agents that support skillkit, install the agentmemory skill across all of them with a single command:
+
+```bash
+npx skillkit install agentmemory
+```
+
+This configures REST API access for all supported agents automatically.
+
+## Binding and ports
+
+The REST API binds to `127.0.0.1` by default. To change the port:
+
+```env
+# ~/.agentmemory/.env
+III_REST_PORT=3111
+```
+
+<Warning>
+  Do not expose the REST API on a public interface without setting `AGENTMEMORY_SECRET`. The server is designed for local use and has no rate limiting by default.
+</Warning>

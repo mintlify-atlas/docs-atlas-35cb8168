@@ -1,0 +1,271 @@
+---
+title: "MCP resources, prompts, and skills"
+description: "Reference for the 6 MCP resources, 3 prompts, and 4 skills in agentmemory's MCP server for structured access to memory data and reusable workflows."
+---
+
+Beyond the tool set, agentmemory's MCP server exposes 6 URI-addressable resources, 3 prompt templates, and 4 slash-command skills. Resources give agents structured read-only access to memory state without consuming tool calls. Prompts are pre-built message templates that search and return formatted context. Skills are Claude Code slash commands that wrap common memory operations into single-step commands.
+
+## Resources
+
+Resources follow the `agentmemory://` URI scheme and return JSON. They are read-only and do not modify memory state. Access them through your MCP client's resource-read endpoint or via the `mcp::resources::read` REST endpoint at `POST /agentmemory/mcp/resources/read`.
+
+### agentmemory://status
+
+Returns the current health status of the memory server, including the number of sessions and memories in the store.
+
+**Response fields:**
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `sessionCount` | number | Total number of sessions stored |
+| `memoryCount` | number | Total number of memory records |
+| `healthStatus` | string | `"available"` if health data exists, `"no-data"` otherwise |
+
+**Example response:**
+
+```json
+{
+  "sessionCount": 42,
+  "memoryCount": 318,
+  "healthStatus": "available"
+}
+```
+
+---
+
+### agentmemory://project/{name}/profile
+
+Returns the per-project intelligence profile: top concepts, most-referenced files, and detected behavioral patterns. Replace `{name}` with the URL-encoded project path.
+
+**Example URI:** `agentmemory://project/home%2Fuser%2Fmyproject/profile`
+
+The response is the same shape as the `memory_profile` tool output.
+
+---
+
+### agentmemory://project/{name}/recent
+
+Returns the last 5 session summaries for a project, ordered by most recent first. Replace `{name}` with the URL-encoded project path.
+
+**Example URI:** `agentmemory://project/home%2Fuser%2Fmyproject/recent`
+
+**Response:** An array of up to 5 session summary objects, each with `sessionId`, `project`, `createdAt`, and a summary of observations from that session.
+
+---
+
+### agentmemory://memories/latest
+
+Returns the top 10 latest active memories, ordered by most recently updated.
+
+**Response fields (per item):**
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `id` | string | Memory ID |
+| `title` | string | Memory title |
+| `type` | string | Memory type (for example, `architecture`, `pattern`, `bug`) |
+| `strength` | number | Confidence/strength score |
+
+**Example response:**
+
+```json
+[
+  {
+    "id": "mem_abc123",
+    "title": "JWT tokens use RS256 algorithm",
+    "type": "architecture",
+    "strength": 0.9
+  }
+]
+```
+
+---
+
+### agentmemory://graph/stats
+
+Returns aggregate statistics about the knowledge graph: total node and edge counts, broken down by type.
+
+**Response fields:**
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `totalNodes` | number | Total number of graph nodes |
+| `totalEdges` | number | Total number of graph edges |
+| `nodesByType` | object | Node count per type |
+| `edgesByType` | object | Edge count per type |
+
+**Example response:**
+
+```json
+{
+  "totalNodes": 204,
+  "totalEdges": 537,
+  "nodesByType": {
+    "concept": 89,
+    "file": 61,
+    "session": 54
+  },
+  "edgesByType": {
+    "relates_to": 312,
+    "modified": 225
+  }
+}
+```
+
+---
+
+### agentmemory://team/{id}/profile
+
+Returns the team memory profile for a given team ID, including the count of items shared within the team. Replace `{id}` with the URL-encoded team identifier.
+
+**Example URI:** `agentmemory://team/backend-team/profile`
+
+**Response fields:**
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `teamId` | string | Team identifier |
+| `sharedItems` | number | Number of items shared within this team |
+
+**Example response:**
+
+```json
+{
+  "teamId": "backend-team",
+  "sharedItems": 14
+}
+```
+
+---
+
+## Prompts
+
+Prompts are server-side message templates your agent can invoke by name. Each prompt runs a search or analysis operation and returns pre-formatted messages ready to inject into the agent's context. List available prompts at `GET /agentmemory/mcp/prompts`; invoke them at `POST /agentmemory/mcp/prompts/get`.
+
+### recall_context
+
+Searches observations and memories relevant to a task description and returns them as a formatted context block. Use this at the start of a session to inject relevant history.
+
+**Arguments:**
+
+<ParamField body="task_description" type="string" required>
+  Description of the task you are working on. Used as the search query.
+</ParamField>
+
+The prompt returns a `user` role message containing:
+- Past observations matching the task description (up to 10 results)
+- The 5 most recently updated active memories
+
+**Example request:**
+
+```json
+{
+  "name": "recall_context",
+  "arguments": {
+    "task_description": "Refactor the authentication middleware to support OAuth2"
+  }
+}
+```
+
+---
+
+### session_handoff
+
+Generates a handoff summary from a specific session, ready to paste as context into a new session or hand to another agent.
+
+**Arguments:**
+
+<ParamField body="session_id" type="string" required>
+  ID of the session to generate the handoff from.
+</ParamField>
+
+The prompt returns a `user` role message containing:
+- The full session object
+- The session summary (if one exists)
+
+**Example request:**
+
+```json
+{
+  "name": "session_handoff",
+  "arguments": {
+    "session_id": "sess_abc123"
+  }
+}
+```
+
+---
+
+### detect_patterns
+
+Analyzes recurring patterns across sessions and returns them as a formatted message. Optionally scoped to a specific project.
+
+**Arguments:**
+
+<ParamField body="project" type="string">
+  Project path to scope the analysis to. Omit to analyze all projects.
+</ParamField>
+
+The prompt returns a `user` role message with the full pattern analysis result from the `mem::patterns` function.
+
+**Example request:**
+
+```json
+{
+  "name": "detect_patterns",
+  "arguments": {
+    "project": "/home/user/myproject"
+  }
+}
+```
+
+---
+
+## Skills (Claude Code)
+
+Skills are slash commands available in Claude Code when the agentmemory plugin is installed. Install the plugin with:
+
+```bash
+/plugin marketplace add rohitg00/agentmemory
+/plugin install agentmemory
+```
+
+Once installed, the following skills are available in every Claude Code session.
+
+### /recall
+
+Searches agentmemory for observations and memories relevant to a query and injects the results into the current context. Use this at the start of a task to recover past context.
+
+**Usage:** `/recall <query>`
+
+**Example:** `/recall authentication middleware refactor`
+
+---
+
+### /remember
+
+Saves a piece of information to long-term memory. Equivalent to calling `memory_save` but as a one-liner slash command.
+
+**Usage:** `/remember <content>`
+
+**Example:** `/remember JWT tokens use RS256. The private key is loaded from KMS at startup.`
+
+---
+
+### /session-history
+
+Lists recent session summaries in reverse chronological order. Useful for quickly reviewing what was worked on across the last several sessions.
+
+**Usage:** `/session-history`
+
+---
+
+### /forget
+
+Deletes one or more observations or an entire session from memory. Use when you want to remove stale, incorrect, or sensitive information.
+
+**Usage:** `/forget <observation-id or session-id>`
+
+<Warning>
+  Deletions performed with `/forget` are permanent. If you need an audit trail, use the `memory_governance_delete` tool instead.
+</Warning>

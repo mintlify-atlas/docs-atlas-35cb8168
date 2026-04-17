@@ -1,0 +1,161 @@
+---
+title: "Hybrid search: BM25, vector, and graph"
+description: "agentmemory fuses BM25 keyword matching, vector similarity, and knowledge graph traversal with Reciprocal Rank Fusion to achieve 95.2% recall at R@5."
+---
+
+agentmemory does not choose between keyword search and semantic search — it runs all three retrieval signals in parallel and fuses the ranked lists with Reciprocal Rank Fusion (RRF). The result is 95.2% recall at R@5 on LongMemEval-S, compared to 86.2% for BM25 alone. Each signal contributes something the others miss: BM25 catches exact identifiers, vector search catches synonyms and paraphrases, and graph traversal catches related entities that neither stream surfaces directly.
+
+## The three search streams
+
+<CardGroup cols={3}>
+  <Card title="BM25" icon="text-search">
+    Stemmed keyword matching with synonym expansion. Always active regardless of configuration. Scores each stored observation using term frequency and inverse document frequency over the full text of titles, facts, narrative, and concepts.
+  </Card>
+  <Card title="Vector" icon="chart-scatter">
+    Cosine similarity over dense embeddings. Active when an embedding provider is configured. The query is embedded with the same model used at index time, and the top candidates are retrieved from the in-memory vector index.
+  </Card>
+  <Card title="Graph" icon="share-2">
+    Knowledge graph traversal via entity matching. Active when entities are detected in the query. Named entities (files, functions, concepts, people) are extracted from the query and matched against graph nodes, then BFS traversal expands to connected observations.
+  </Card>
+</CardGroup>
+
+### When each stream activates
+
+| Stream | Condition | Fallback |
+|---|---|---|
+| BM25 | Always | — |
+| Vector | Embedding provider configured (`EMBEDDING_PROVIDER` or auto-detected) | Silently skipped, BM25 weight absorbs the share |
+| Graph | Named entities detected in query text | Silently skipped, remaining weights rebalanced |
+
+## Reciprocal Rank Fusion
+
+All three ranked lists are combined with RRF using k=60. Each observation receives a combined score based on its rank position in each list:
+
+```typescript
+// src/state/hybrid-search.ts
+const RRF_K = 60;
+
+combinedScore =
+  effectiveBm25W  * (1 / (RRF_K + bm25Rank)) +
+  effectiveVectorW * (1 / (RRF_K + vectorRank)) +
+  effectiveGraphW  * (1 / (RRF_K + graphRank));
+```
+
+Observations that appear in multiple streams score higher than those found by only one. Weights are normalized at query time so that missing streams (e.g., no vector provider configured) do not dilute the score — the remaining weights are scaled to sum to 1.
+
+### Default weights
+
+| Parameter | Default | Environment variable |
+|---|---|---|
+| BM25 weight | `0.4` | `BM25_WEIGHT` |
+| Vector weight | `0.6` | `VECTOR_WEIGHT` |
+| Graph weight | `0.3` | `GRAPH_WEIGHT` (renormalized with the others) |
+
+<Tip>
+  If you rely only on BM25 (no embedding provider), set `BM25_WEIGHT=1.0` to avoid any implicit weighting artifacts. With a local embedding model, the defaults work well — vector recall is usually stronger than BM25 on paraphrased queries.
+</Tip>
+
+## Session diversification
+
+After RRF fusion, results are passed through a session diversifier that caps contributions from any single past session at 3 results:
+
+```typescript
+// src/state/hybrid-search.ts — diversifyBySession
+private diversifyBySession(results, limit, maxPerSession = 3) {
+  const sessionCounts = new Map<string, number>();
+  for (const r of results) {
+    const count = sessionCounts.get(r.sessionId) || 0;
+    if (count >= maxPerSession) continue;
+    selected.push(r);
+    sessionCounts.set(r.sessionId, count + 1);
+  }
+}
+```
+
+This prevents a single verbose session from monopolizing the top results and ensures recalled memories reflect a broader range of past work.
+
+## Benchmark
+
+| System | R@5 | R@10 | MRR |
+|---|---|---|---|
+| **agentmemory (hybrid)** | **95.2%** | **98.6%** | **88.2%** |
+| BM25-only fallback | 86.2% | 94.6% | 71.5% |
+
+Benchmark: LongMemEval-S (ICLR 2025, 500 questions). Embedding model: `all-MiniLM-L6-v2` (local, free).
+
+## Using hybrid search
+
+<Tabs>
+  <Tab title="MCP tool">
+    The `memory_smart_search` tool runs all three streams and returns compact results (title, type, score, timestamp). Follow up with `expandIds` to fetch full observation content.
+
+    ```json
+    {
+      "tool": "memory_smart_search",
+      "arguments": {
+        "query": "JWT middleware Edge compatibility",
+        "limit": 10
+      }
+    }
+    ```
+
+    The response includes `obsId` and `sessionId` for each result. Pass them back to `memory_smart_search` with `expandIds` to get the full facts, narrative, and concepts.
+
+    ```json
+    {
+      "tool": "memory_smart_search",
+      "arguments": {
+        "expandIds": [
+          { "obsId": "obs_abc123", "sessionId": "ses_xyz789" }
+        ]
+      }
+    }
+    ```
+  </Tab>
+  <Tab title="REST API">
+    The `POST /agentmemory/smart-search` endpoint accepts the same parameters and returns the same compact result shape.
+
+    ```bash
+    curl -X POST http://localhost:3111/agentmemory/smart-search \
+      -H "Content-Type: application/json" \
+      -d '{"query": "JWT middleware Edge compatibility", "limit": 10}'
+    ```
+
+    ```json
+    {
+      "mode": "compact",
+      "results": [
+        {
+          "obsId": "obs_abc123",
+          "sessionId": "ses_xyz789",
+          "title": "Chose jose over jsonwebtoken for Edge compatibility",
+          "type": "decision",
+          "score": 0.0142,
+          "timestamp": "2026-04-15T10:22:00.000Z"
+        }
+      ]
+    }
+    ```
+  </Tab>
+</Tabs>
+
+## Embedding providers
+
+agentmemory auto-detects your provider from environment variables. For best results, install local embeddings (no API key, no cost):
+
+```bash
+npm install @xenova/transformers
+```
+
+| Provider | Model | Cost | Notes |
+|---|---|---|---|
+| **Local (recommended)** | `all-MiniLM-L6-v2` | Free | Offline; +8pp recall over BM25-only |
+| Gemini | `text-embedding-004` | Free tier | 1500 RPM |
+| OpenAI | `text-embedding-3-small` | $0.02/1M tokens | Highest quality |
+| Voyage AI | `voyage-code-3` | Paid | Optimized for code |
+| Cohere | `embed-english-v3.0` | Free trial | General purpose |
+| OpenRouter | Any model | Varies | Multi-model proxy |
+
+<Info>
+  When no embedding provider is available, agentmemory falls back gracefully to BM25-only search. You will still get keyword matching and graph traversal — just without the vector stream.
+</Info>

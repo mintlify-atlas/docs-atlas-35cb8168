@@ -1,0 +1,240 @@
+---
+title: "agentmemory core MCP tools reference"
+description: "Reference for the 8 default MCP tools in agentmemory: memory_recall, memory_save, memory_smart_search, memory_sessions, memory_consolidate, and memory_diagnose."
+---
+
+The core tools are the 8 tools agentmemory exposes by default when `AGENTMEMORY_TOOLS` is unset or set to `core`. They cover the most common agent memory operations: recalling past context, saving decisions, searching observations, browsing sessions, and running diagnostics. All other tools from the full set of 44 are available by setting `AGENTMEMORY_TOOLS=all` — see the [extended tools reference](/api/mcp-extended-tools).
+
+## memory_recall
+
+Search past session observations for relevant context. Use this when you need to recall what happened in previous sessions, find past decisions, or look up how a file was modified.
+
+<ParamField body="query" type="string" required>
+  Search query. Accepts keywords, file names, or concepts.
+</ParamField>
+
+<ParamField body="limit" type="number">
+  Maximum number of results to return. Default: `10`.
+</ParamField>
+
+<ParamField body="format" type="string">
+  Output format. One of `full`, `compact`, or `narrative`. Default: `full`.
+
+  - `full` — complete observation objects with metadata
+  - `compact` — trimmed fields for lower token usage
+  - `narrative` — prose summary generated from results
+</ParamField>
+
+<ParamField body="token_budget" type="number">
+  Optional token limit. Results are trimmed to fit within this budget.
+</ParamField>
+
+**Example:**
+
+```json
+{
+  "name": "memory_recall",
+  "arguments": {
+    "query": "authentication middleware refactor",
+    "limit": 5,
+    "format": "compact"
+  }
+}
+```
+
+---
+
+## memory_save
+
+Explicitly save an important insight, decision, or pattern to long-term memory.
+
+<ParamField body="content" type="string" required>
+  The insight, decision, or pattern to remember.
+</ParamField>
+
+<ParamField body="type" type="string">
+  Memory type. One of `pattern`, `preference`, `architecture`, `bug`, `workflow`, or `fact`. Default: `fact`.
+</ParamField>
+
+<ParamField body="concepts" type="string">
+  Comma-separated key concepts associated with this memory (for example, `"auth,jwt,middleware"`).
+</ParamField>
+
+<ParamField body="files" type="string">
+  Comma-separated file paths relevant to this memory (for example, `"src/auth.ts,src/middleware.ts"`).
+</ParamField>
+
+**Example:**
+
+```json
+{
+  "name": "memory_save",
+  "arguments": {
+    "content": "JWT tokens are validated in src/middleware/auth.ts using the RS256 algorithm. Never switch to HS256 — the private key is not available at runtime.",
+    "type": "architecture",
+    "concepts": "auth,jwt,middleware",
+    "files": "src/middleware/auth.ts"
+  }
+}
+```
+
+---
+
+## memory_smart_search
+
+Hybrid semantic and keyword search with progressive disclosure. Returns the most relevant observations ranked by a combination of vector similarity and BM25 scoring. You can expand specific results by ID to retrieve their full content.
+
+<ParamField body="query" type="string" required>
+  Search query.
+</ParamField>
+
+<ParamField body="expandIds" type="string">
+  Comma-separated observation IDs to expand into full detail in the same response.
+</ParamField>
+
+<ParamField body="limit" type="number">
+  Maximum number of results to return. Default: `10`.
+</ParamField>
+
+**Example:**
+
+```json
+{
+  "name": "memory_smart_search",
+  "arguments": {
+    "query": "database migration strategy",
+    "limit": 8
+  }
+}
+```
+
+---
+
+## memory_sessions
+
+List recent sessions with their status and observation counts. Useful for getting an overview of recent activity before recalling specific content.
+
+This tool takes no parameters.
+
+**Example:**
+
+```json
+{
+  "name": "memory_sessions",
+  "arguments": {}
+}
+```
+
+---
+
+## memory_consolidate
+
+Run the 4-tier memory consolidation pipeline: working → episodic → semantic → procedural. Consolidation promotes frequently-referenced observations into durable memories and decays stale ones. Run this at the end of long sessions or when the memory store feels noisy.
+
+<ParamField body="tier" type="string">
+  Target consolidation tier. One of `episodic`, `semantic`, or `procedural`. Omit to run all tiers.
+</ParamField>
+
+**Example:**
+
+```json
+{
+  "name": "memory_consolidate",
+  "arguments": {
+    "tier": "semantic"
+  }
+}
+```
+
+---
+
+## memory_diagnose
+
+Run health checks across all subsystems: actions, leases, sentinels, sketches, signals, sessions, memories, and mesh. Identifies stuck, orphaned, and inconsistent state without making any changes.
+
+<ParamField body="categories" type="string">
+  Comma-separated list of subsystem categories to check. Omit to check all. Example: `"actions,leases,sessions"`.
+</ParamField>
+
+**Example:**
+
+```json
+{
+  "name": "memory_diagnose",
+  "arguments": {}
+}
+```
+
+---
+
+## memory_lesson_save
+
+Save a lesson learned from a session. Lessons have confidence scores that strengthen when reinforced across sessions and decay when not referenced. Submitting duplicate content automatically strengthens the existing lesson rather than creating a duplicate.
+
+<ParamField body="content" type="string" required>
+  The lesson learned — what worked, what to avoid, or when to use a particular approach.
+</ParamField>
+
+<ParamField body="context" type="string">
+  When or where this lesson applies. For example: `"When refactoring TypeScript generics"`.
+</ParamField>
+
+<ParamField body="confidence" type="number">
+  Initial confidence score from `0.0` to `1.0`. Default: `0.5`.
+</ParamField>
+
+<ParamField body="project" type="string">
+  Project path this lesson is scoped to.
+</ParamField>
+
+<ParamField body="tags" type="string">
+  Comma-separated tags.
+</ParamField>
+
+**Example:**
+
+```json
+{
+  "name": "memory_lesson_save",
+  "arguments": {
+    "content": "Running database migrations before deploying the application causes downtime if the migration is slow. Use expand-contract pattern instead.",
+    "context": "Database deployments",
+    "confidence": 0.8,
+    "tags": "database,deployment,migrations"
+  }
+}
+```
+
+---
+
+## memory_reflect
+
+Traverse the knowledge graph, group related memories into concept clusters, and synthesize higher-order insights using an LLM. Returns new insights and reinforces existing ones that are supported by the evidence found. Run this periodically to surface patterns that `memory_patterns` would not catch.
+
+<ParamField body="project" type="string">
+  Filter reflection to a specific project path.
+</ParamField>
+
+<ParamField body="maxClusters" type="number">
+  Maximum number of concept clusters to process. Default: `10`. Maximum: `20`.
+</ParamField>
+
+**Example:**
+
+```json
+{
+  "name": "memory_reflect",
+  "arguments": {
+    "project": "/home/user/myproject",
+    "maxClusters": 5
+  }
+}
+```
+
+---
+
+<Note>
+  The tools above are the 8 essential tools visible when `AGENTMEMORY_TOOLS` is unset or set to `core`. To access all 44 tools, set `AGENTMEMORY_TOOLS=all` in `~/.agentmemory/.env` and restart the server.
+</Note>
+
+For the complete list of additional tools available in extended mode, see the [extended tools reference](/api/mcp-extended-tools).

@@ -1,0 +1,193 @@
+---
+title: "Configure embedding providers for agentmemory vector search"
+description: "Embedding provider options that power agentmemory's vector similarity search, with setup instructions, a provider comparison table, and search-weight tuning."
+---
+
+Embeddings convert memories into dense numeric vectors so agentmemory can find semantically similar content even when the exact words don't match. Without an embedding provider, agentmemory falls back to BM25 keyword search alone — which still works well — but adding embeddings meaningfully improves recall: the local provider alone adds approximately 8 percentage points of retrieval accuracy over BM25-only on the LongMemEval benchmark. All three search signals (BM25, vector, and graph) are fused via Reciprocal Rank Fusion so you benefit from whichever signals are available.
+
+## Auto-detection order
+
+agentmemory checks for an embedding provider in this order on startup:
+
+1. `EMBEDDING_PROVIDER` environment variable (explicit override)
+2. Gemini — if `GEMINI_API_KEY` is set
+3. OpenAI — if `OPENAI_API_KEY` is set
+4. Voyage AI — if `VOYAGE_API_KEY` is set
+5. Cohere — if `COHERE_API_KEY` is set
+6. OpenRouter — if `OPENROUTER_API_KEY` is set
+7. Local (`@xenova/transformers`) — if the package is installed
+
+If none of these conditions are met, vector search is disabled and agentmemory uses BM25 only.
+
+---
+
+## Provider comparison
+
+| Provider | Model | Cost | Notes |
+|----------|-------|------|-------|
+| **Local (recommended)** | `all-MiniLM-L6-v2` | Free | Offline, no API key, +8pp recall over BM25-only |
+| Gemini | `text-embedding-004` | Free tier | 1500 RPM, 768 dimensions |
+| OpenAI | `text-embedding-3-small` | $0.02/1M tokens | High quality |
+| Voyage AI | `voyage-code-3` | Paid | Optimized for code, 1024 dimensions |
+| Cohere | `embed-english-v3.0` | Free trial | General purpose |
+| OpenRouter | Any model | Varies | Multi-model proxy |
+
+---
+
+## Setup by provider
+
+<Tabs>
+  <Tab title="Local (recommended)">
+    The local provider runs `all-MiniLM-L6-v2` entirely on your machine using `@xenova/transformers` — no API key, no network calls, no cost. It produces 384-dimensional embeddings and works offline.
+
+    <Tip>
+      Local embeddings are the best default choice for most users: they're free, they work offline, and they add measurable recall improvement over BM25-only search. The model download (~23 MB) happens once on first use and is cached automatically.
+    </Tip>
+
+    **Install the peer dependency:**
+
+    ```bash
+    npm install @xenova/transformers
+    ```
+
+    agentmemory detects the package automatically. You can also set the provider explicitly:
+
+    ```env
+    EMBEDDING_PROVIDER=local
+    ```
+
+    The local provider uses mean pooling with normalization via the `Xenova/all-MiniLM-L6-v2` model checkpoint from Hugging Face.
+  </Tab>
+
+  <Tab title="Gemini">
+    Setting `GEMINI_API_KEY` enables both the Gemini LLM provider and the Gemini embedding provider simultaneously — a single key covers both use cases. The embedding model is `text-embedding-004`, which produces 768-dimensional vectors.
+
+    ```env
+    GEMINI_API_KEY=AIza...
+    ```
+
+    The free tier allows 1500 embedding requests per minute, which is sufficient for most agentmemory workloads. To use Gemini embeddings with a different LLM provider, set `EMBEDDING_PROVIDER=gemini` explicitly:
+
+    ```env
+    ANTHROPIC_API_KEY=sk-ant-...
+    GEMINI_API_KEY=AIza...
+    EMBEDDING_PROVIDER=gemini
+    ```
+  </Tab>
+
+  <Tab title="OpenAI">
+    Set your OpenAI API key to use `text-embedding-3-small` at $0.02 per million tokens.
+
+    ```env
+    OPENAI_API_KEY=sk-...
+    ```
+
+    OpenAI embeddings are not used for LLM compression — only for vector search. This lets you pair OpenAI embeddings with any LLM provider:
+
+    ```env
+    # LLM: Anthropic | Embeddings: OpenAI
+    ANTHROPIC_API_KEY=sk-ant-...
+    OPENAI_API_KEY=sk-...
+    ```
+
+    To make this work as intended, set `EMBEDDING_PROVIDER=openai` to prevent Anthropic from being used for embeddings (it isn't — but the explicit override prevents any ambiguity):
+
+    ```env
+    EMBEDDING_PROVIDER=openai
+    ```
+  </Tab>
+
+  <Tab title="Voyage AI">
+    Voyage AI's `voyage-code-3` model is purpose-built for code-heavy content, making it a strong choice for software engineering memory stores. It produces 1024-dimensional vectors.
+
+    ```env
+    VOYAGE_API_KEY=pa-...
+    ```
+
+    Voyage AI requires a paid plan. To use it as your embedding provider:
+
+    ```env
+    VOYAGE_API_KEY=pa-...
+    EMBEDDING_PROVIDER=voyage
+    ```
+  </Tab>
+
+  <Tab title="Cohere">
+    Cohere's `embed-english-v3.0` is a general-purpose embedding model available on a free trial tier.
+
+    ```env
+    COHERE_API_KEY=...
+    ```
+
+    To use Cohere embeddings explicitly:
+
+    ```env
+    COHERE_API_KEY=...
+    EMBEDDING_PROVIDER=cohere
+    ```
+  </Tab>
+
+  <Tab title="OpenRouter">
+    OpenRouter can serve embedding models as well as completion models. Use this if you want a single key to cover both.
+
+    ```env
+    OPENROUTER_API_KEY=sk-or-...
+    EMBEDDING_PROVIDER=openrouter
+    ```
+  </Tab>
+</Tabs>
+
+---
+
+## Search weight tuning
+
+agentmemory fuses BM25 and vector scores using Reciprocal Rank Fusion (RRF, k=60). The `BM25_WEIGHT` and `VECTOR_WEIGHT` variables control how much each signal contributes to the final ranking. They should sum to approximately `1.0`.
+
+```env
+# Defaults — balanced toward vector similarity
+BM25_WEIGHT=0.4
+VECTOR_WEIGHT=0.6
+```
+
+**When to adjust:**
+
+| Scenario | Suggestion |
+|----------|-----------|
+| No embedding provider configured | Set `VECTOR_WEIGHT=0.0`, `BM25_WEIGHT=1.0` |
+| Keyword-heavy queries (file names, error codes) | Increase `BM25_WEIGHT` |
+| Semantic/conceptual queries | Increase `VECTOR_WEIGHT` |
+
+These values are parsed as floats. Values below 0 are clamped to their defaults; values above 1 are capped at 1.0.
+
+---
+
+## Mixing providers
+
+LLM provider and embedding provider are independent. You can mix them freely:
+
+<CodeGroup>
+
+```env Free LLM + free embeddings
+# LLM: Claude subscription (no key)
+# Embeddings: local (no key, no cost)
+EMBEDDING_PROVIDER=local
+```
+
+```env Paid LLM + free embeddings
+# LLM: Anthropic API
+# Embeddings: Gemini free tier
+ANTHROPIC_API_KEY=sk-ant-...
+GEMINI_API_KEY=AIza...
+EMBEDDING_PROVIDER=gemini
+```
+
+```env Best recall configuration
+# LLM: Anthropic API
+# Embeddings: local (offline, free, +8pp recall)
+ANTHROPIC_API_KEY=sk-ant-...
+EMBEDDING_PROVIDER=local
+BM25_WEIGHT=0.4
+VECTOR_WEIGHT=0.6
+```
+
+</CodeGroup>

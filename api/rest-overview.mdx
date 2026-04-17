@@ -1,0 +1,100 @@
+---
+title: "REST API reference for agentmemory"
+description: "agentmemory's 104 REST endpoints on port 3111 cover sessions, search, memory storage, graph queries, team sharing, and multi-agent coordination over plain HTTP."
+---
+
+agentmemory exposes 104 REST endpoints on port `3111` so any agent, script, or tool can read and write memory over plain HTTP. The API covers session lifecycle, observation capture, hybrid search, profile and knowledge graph queries, team sharing, audit trails, multi-agent coordination with signals and leases, and administrative operations. You do not need an MCP client — a plain `curl` command is enough to start a session or search memory.
+
+## Base URL
+
+```
+http://localhost:3111
+```
+
+The server binds to `127.0.0.1` by default, so it is only reachable from the local machine. To expose it on a network interface, set `AGENTMEMORY_HOST` in your `.env` file.
+
+## Authentication
+
+When `AGENTMEMORY_SECRET` is set, all protected endpoints require an `Authorization` header:
+
+```
+Authorization: Bearer <secret>
+```
+
+The `GET /agentmemory/health` endpoint is always public — no auth header is needed. Mesh sync endpoints require `AGENTMEMORY_SECRET` to be configured on **both** peers.
+
+<Note>
+  If `AGENTMEMORY_SECRET` is not set, the server runs without authentication. Set it in `~/.agentmemory/.env` before exposing the server to a shared environment.
+</Note>
+
+## Response format
+
+All endpoints return JSON. Error responses include an `error` field:
+
+```json
+{ "error": "sessionId and project are required non-empty strings" }
+```
+
+## Health check
+
+The health endpoint is always public and returns the current service status:
+
+```bash
+curl http://localhost:3111/agentmemory/health
+```
+
+```json
+{
+  "status": "healthy",
+  "service": "agentmemory",
+  "version": "0.8.9",
+  "health": null,
+  "functionMetrics": [],
+  "circuitBreaker": null
+}
+```
+
+## Authenticated request example
+
+```bash
+curl -H "Authorization: Bearer your-secret" \
+  "http://localhost:3111/agentmemory/profile?project=myapp"
+```
+
+## Endpoint groups
+
+| Group | Endpoints | Reference |
+|-------|-----------|-----------|
+| Sessions | `session/start`, `session/end`, `sessions`, `summarize` | [Session endpoints](/api/rest-sessions) |
+| Memory | `observe`, `remember`, `forget`, `compress-file`, `export`, `import` | [Memory endpoints](/api/rest-memory) |
+| Search | `search`, `smart-search`, `context`, `enrich`, `profile`, `timeline` | [Search & context endpoints](/api/rest-search) |
+| Profile & graph | `profile`, `graph/query`, `graph/stats`, `graph/extract`, `relations` | [Search & context endpoints](/api/rest-search) |
+| Team | `team/share`, `team/feed`, `team/profile` | [Advanced endpoints](/api/rest-advanced) |
+| Governance & audit | `audit`, `governance/memories` (DELETE), `governance/bulk-delete` | [Advanced endpoints](/api/rest-advanced) |
+| Signals | `signals/send`, `signals` (GET) | [Advanced endpoints](/api/rest-advanced) |
+| Leases | `leases/acquire`, `leases/release`, `leases/renew` | [Advanced endpoints](/api/rest-advanced) |
+| Checkpoints | `checkpoints`, `checkpoints/resolve` | [Advanced endpoints](/api/rest-advanced) |
+| Snapshots | `snapshot/create`, `snapshot/restore`, `snapshots` | [Advanced endpoints](/api/rest-advanced) |
+| Mesh sync | `mesh/peers`, `mesh/sync`, `mesh/receive`, `mesh/export` | [Advanced endpoints](/api/rest-advanced) |
+| Actions | `actions` (POST/GET), `actions/update`, `frontier`, `next` | [Advanced endpoints](/api/rest-advanced) |
+| Sentinels | `sentinels`, `sentinels/trigger`, `sentinels/check`, `sentinels/cancel` | [Advanced endpoints](/api/rest-advanced) |
+| Sketches | `sketches`, `sketches/add`, `sketches/promote`, `sketches/discard` | [Advanced endpoints](/api/rest-advanced) |
+| Viewer | `viewer` | Returns an HTML memory viewer page |
+| Export | `export`, `import` | [Memory endpoints](/api/rest-memory) |
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="Session endpoints" icon="play" href="/api/rest-sessions">
+    Start and end memory sessions, triggering context injection and summarization.
+  </Card>
+  <Card title="Memory endpoints" icon="database" href="/api/rest-memory">
+    Capture observations, save long-term memories, delete, compress, and export.
+  </Card>
+  <Card title="Search & context endpoints" icon="magnifying-glass" href="/api/rest-search">
+    Hybrid BM25+vector search, context generation, file history, and graph traversal.
+  </Card>
+  <Card title="Advanced endpoints" icon="sliders" href="/api/rest-advanced">
+    Team sharing, audit trails, signals, leases, mesh sync, and multi-agent coordination.
+  </Card>
+</CardGroup>

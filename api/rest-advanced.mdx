@@ -1,0 +1,617 @@
+---
+title: "Advanced REST endpoints for multi-agent use"
+description: "agentmemory REST endpoints for team sharing, audit trails, governance, inter-agent signals, leases, checkpoints, mesh sync, actions, and sentinels."
+---
+
+These endpoints cover everything beyond basic memory storage and search. They enable multiple agents to coordinate work without conflicts, share discoveries across a team, maintain an audit trail, and synchronize memory between machines. Most of these features are optional — you can use the basic observe/remember/search endpoints without them.
+
+<Note>
+  All endpoints require `Authorization: Bearer <secret>` when `AGENTMEMORY_SECRET` is set. Mesh endpoints additionally require `AGENTMEMORY_SECRET` to be configured — they return `503` if the secret is not set.
+</Note>
+
+---
+
+## Team sharing
+
+### Share a memory with the team
+
+`POST /agentmemory/team/share`
+
+Publishes a memory or observation to the shared team feed so other agents can discover it.
+
+<ParamField body="itemId" type="string" required>
+  ID of the memory or observation to share.
+</ParamField>
+
+<ParamField body="itemType" type="string" required>
+  Type of the item being shared. For example: `memory`, `observation`, `lesson`.
+</ParamField>
+
+<ParamField body="project" type="string">
+  Project context for the shared item.
+</ParamField>
+
+```bash
+curl -X POST http://localhost:3111/agentmemory/team/share \
+  -H "Authorization: Bearer your-secret" \
+  -H "Content-Type: application/json" \
+  -d '{"itemId": "mem_b1c2d3e4f5", "itemType": "memory", "project": "/home/user/myapp"}'
+```
+
+### Read the team feed
+
+`GET /agentmemory/team/feed`
+
+Returns recently shared team items, newest first.
+
+<ParamField query="limit" type="number">
+  Maximum items to return. Defaults to `20`.
+</ParamField>
+
+```bash
+curl "http://localhost:3111/agentmemory/team/feed?limit=10" \
+  -H "Authorization: Bearer your-secret"
+```
+
+### Get team profile
+
+`GET /agentmemory/team/profile`
+
+Returns the aggregated team memory profile: shared concepts, top files, and patterns observed across all agents.
+
+```bash
+curl http://localhost:3111/agentmemory/team/profile \
+  -H "Authorization: Bearer your-secret"
+```
+
+---
+
+## Audit trail
+
+### Query the audit log
+
+`GET /agentmemory/audit`
+
+Returns a chronological log of all state-changing operations (creates, updates, deletes, imports). Use this to trace what changed and when.
+
+<ParamField query="operation" type="string">
+  Filter to a specific operation type, for example `remember`, `forget`, `import`.
+</ParamField>
+
+<ParamField query="limit" type="number">
+  Maximum entries to return. Defaults to `50`.
+</ParamField>
+
+```bash
+curl "http://localhost:3111/agentmemory/audit?operation=forget&limit=20" \
+  -H "Authorization: Bearer your-secret"
+```
+
+```json
+{
+  "entries": [
+    {
+      "id": "aud_001",
+      "operation": "forget",
+      "targetId": "mem_b1c2d3e4f5",
+      "timestamp": "2025-04-17T11:00:00.000Z",
+      "agentId": "claude-code"
+    }
+  ]
+}
+```
+
+---
+
+## Governance
+
+### Delete memories with audit trail
+
+`DELETE /agentmemory/governance/memories`
+
+Deletes specific memories by ID and records each deletion in the audit log with an optional reason. Prefer this over `POST /agentmemory/forget` when you need an auditable deletion record.
+
+<ParamField body="memoryIds" type="string[]" required>
+  Array of memory IDs to delete.
+</ParamField>
+
+<ParamField body="reason" type="string">
+  Human-readable reason for the deletion, recorded in the audit log.
+</ParamField>
+
+```bash
+curl -X DELETE http://localhost:3111/agentmemory/governance/memories \
+  -H "Authorization: Bearer your-secret" \
+  -H "Content-Type: application/json" \
+  -d '{"memoryIds": ["mem_b1c2d3e4f5"], "reason": "Outdated after dependency upgrade"}'
+```
+
+### Bulk delete by criteria
+
+`POST /agentmemory/governance/bulk-delete`
+
+Deletes memories matching one or more filter criteria. Use `dryRun: true` to preview what would be deleted without committing changes.
+
+<ParamField body="type" type="string[]">
+  Delete only memories of these types, for example `["bug", "fact"]`.
+</ParamField>
+
+<ParamField body="dateFrom" type="string">
+  Delete memories created on or after this ISO 8601 date.
+</ParamField>
+
+<ParamField body="dateTo" type="string">
+  Delete memories created on or before this ISO 8601 date.
+</ParamField>
+
+<ParamField body="qualityBelow" type="number">
+  Delete memories with a strength score below this threshold (0–1).
+</ParamField>
+
+<ParamField body="dryRun" type="boolean">
+  When `true`, return the count of matching memories without deleting them.
+</ParamField>
+
+```bash
+curl -X POST http://localhost:3111/agentmemory/governance/bulk-delete \
+  -H "Authorization: Bearer your-secret" \
+  -H "Content-Type: application/json" \
+  -d '{"qualityBelow": 0.3, "dryRun": true}'
+```
+
+---
+
+## Signals (inter-agent messaging)
+
+Signals are lightweight messages passed between agents via the shared memory store. They are useful for notifying another agent that a task is complete, requesting information, or broadcasting status updates.
+
+### Send a signal
+
+`POST /agentmemory/signals/send`
+
+<ParamField body="from" type="string" required>
+  Sender agent ID.
+</ParamField>
+
+<ParamField body="content" type="string" required>
+  Message content.
+</ParamField>
+
+<ParamField body="to" type="string">
+  Recipient agent ID. Omit to broadcast to all agents.
+</ParamField>
+
+<ParamField body="type" type="string">
+  Signal type label, for example `task_complete`, `request`, `broadcast`.
+</ParamField>
+
+<ParamField body="replyTo" type="string">
+  Signal ID this message is replying to. Threads related signals together.
+</ParamField>
+
+```bash
+curl -X POST http://localhost:3111/agentmemory/signals/send \
+  -H "Authorization: Bearer your-secret" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "from": "agent-a",
+    "to": "agent-b",
+    "content": "Migration complete. Safe to deploy.",
+    "type": "task_complete"
+  }'
+```
+
+```json
+{ "id": "sig_001", "success": true }
+```
+
+### Read signals
+
+`GET /agentmemory/signals`
+
+Returns messages addressed to a specific agent, with optional filtering.
+
+<ParamField query="agentId" type="string" required>
+  Agent ID to retrieve messages for.
+</ParamField>
+
+<ParamField query="unreadOnly" type="boolean">
+  When `true`, return only messages that have not been acknowledged. Defaults to `false`.
+</ParamField>
+
+<ParamField query="threadId" type="string">
+  Filter to messages in a specific thread.
+</ParamField>
+
+<ParamField query="limit" type="number">
+  Maximum messages to return.
+</ParamField>
+
+```bash
+curl "http://localhost:3111/agentmemory/signals?agentId=agent-b&unreadOnly=true" \
+  -H "Authorization: Bearer your-secret"
+```
+
+---
+
+## Leases (multi-agent coordination)
+
+Leases provide mutual exclusion for agents working on shared actions. An agent acquires a lease before starting work and releases it when done. If the holder crashes, the lease expires after `ttlMs` milliseconds and another agent can acquire it.
+
+### Acquire a lease
+
+`POST /agentmemory/leases/acquire`
+
+<ParamField body="actionId" type="string" required>
+  ID of the action to lock.
+</ParamField>
+
+<ParamField body="agentId" type="string" required>
+  ID of the agent acquiring the lease.
+</ParamField>
+
+<ParamField body="ttlMs" type="number">
+  Lease expiry in milliseconds. Defaults to the server's configured value.
+</ParamField>
+
+```bash
+curl -X POST http://localhost:3111/agentmemory/leases/acquire \
+  -H "Authorization: Bearer your-secret" \
+  -H "Content-Type: application/json" \
+  -d '{"actionId": "act_001", "agentId": "agent-a", "ttlMs": 60000}'
+```
+
+```json
+{ "acquired": true, "expiresAt": "2025-04-17T11:01:00.000Z" }
+```
+
+### Release a lease
+
+`POST /agentmemory/leases/release`
+
+<ParamField body="actionId" type="string" required>
+  ID of the action to release.
+</ParamField>
+
+<ParamField body="agentId" type="string" required>
+  ID of the agent releasing the lease. Must match the original holder.
+</ParamField>
+
+<ParamField body="result" type="string">
+  Optional outcome to record against the action on release.
+</ParamField>
+
+```bash
+curl -X POST http://localhost:3111/agentmemory/leases/release \
+  -H "Authorization: Bearer your-secret" \
+  -H "Content-Type: application/json" \
+  -d '{"actionId": "act_001", "agentId": "agent-a", "result": "deployed successfully"}'
+```
+
+### Renew a lease
+
+`POST /agentmemory/leases/renew`
+
+Extends the expiry of an active lease without releasing it. Call this periodically for long-running tasks.
+
+<ParamField body="actionId" type="string" required>ID of the action.</ParamField>
+<ParamField body="agentId" type="string" required>ID of the lease holder.</ParamField>
+<ParamField body="ttlMs" type="number">New TTL in milliseconds from now.</ParamField>
+
+```bash
+curl -X POST http://localhost:3111/agentmemory/leases/renew \
+  -H "Authorization: Bearer your-secret" \
+  -H "Content-Type: application/json" \
+  -d '{"actionId": "act_001", "agentId": "agent-a", "ttlMs": 60000}'
+```
+
+---
+
+## Checkpoints
+
+Checkpoints are named synchronization points that agents can wait on. Create a checkpoint before a risky operation, then resolve it with pass or fail once the outcome is known.
+
+### Create a checkpoint
+
+`POST /agentmemory/checkpoints`
+
+<ParamField body="name" type="string" required>Checkpoint name.</ParamField>
+<ParamField body="description" type="string">Human-readable description.</ParamField>
+<ParamField body="type" type="string">Checkpoint type, for example `deploy`, `review`, `test`.</ParamField>
+<ParamField body="linkedActionIds" type="string[]">Action IDs associated with this checkpoint.</ParamField>
+<ParamField body="expiresInMs" type="number">Auto-expire the checkpoint after this many milliseconds.</ParamField>
+
+```bash
+curl -X POST http://localhost:3111/agentmemory/checkpoints \
+  -H "Authorization: Bearer your-secret" \
+  -H "Content-Type: application/json" \
+  -d '{"name": "pre-deploy-check", "type": "deploy", "linkedActionIds": ["act_001"]}'
+```
+
+### Resolve a checkpoint
+
+`POST /agentmemory/checkpoints/resolve`
+
+<ParamField body="checkpointId" type="string" required>Checkpoint to resolve.</ParamField>
+<ParamField body="status" type="string" required>Outcome: `passed`, `failed`, or `skipped`.</ParamField>
+<ParamField body="resolvedBy" type="string">Agent or user that resolved the checkpoint.</ParamField>
+<ParamField body="result" type="object">Structured result data to record.</ParamField>
+
+```bash
+curl -X POST http://localhost:3111/agentmemory/checkpoints/resolve \
+  -H "Authorization: Bearer your-secret" \
+  -H "Content-Type: application/json" \
+  -d '{"checkpointId": "chk_001", "status": "passed", "resolvedBy": "agent-a"}'
+```
+
+### List checkpoints
+
+`GET /agentmemory/checkpoints`
+
+<ParamField query="status" type="string">Filter by status: `pending`, `passed`, `failed`, `skipped`.</ParamField>
+<ParamField query="type" type="string">Filter by checkpoint type.</ParamField>
+
+```bash
+curl "http://localhost:3111/agentmemory/checkpoints?status=pending" \
+  -H "Authorization: Bearer your-secret"
+```
+
+---
+
+## Snapshots
+
+Snapshots create a git-versioned point-in-time backup of the memory store. Restore a snapshot to roll back to a known-good state.
+
+### Create a snapshot
+
+`POST /agentmemory/snapshot/create`
+
+<ParamField body="message" type="string">Commit message for the snapshot.</ParamField>
+
+```bash
+curl -X POST http://localhost:3111/agentmemory/snapshot/create \
+  -H "Authorization: Bearer your-secret" \
+  -H "Content-Type: application/json" \
+  -d '{"message": "before major refactor"}'
+```
+
+```json
+{ "commitHash": "a1b2c3d4", "success": true }
+```
+
+### Restore a snapshot
+
+`POST /agentmemory/snapshot/restore`
+
+<ParamField body="commitHash" type="string" required>Git commit hash of the snapshot to restore.</ParamField>
+
+```bash
+curl -X POST http://localhost:3111/agentmemory/snapshot/restore \
+  -H "Authorization: Bearer your-secret" \
+  -H "Content-Type: application/json" \
+  -d '{"commitHash": "a1b2c3d4"}'
+```
+
+### List snapshots
+
+`GET /agentmemory/snapshots`
+
+Returns all available snapshots with their commit hashes, messages, and timestamps.
+
+```bash
+curl http://localhost:3111/agentmemory/snapshots \
+  -H "Authorization: Bearer your-secret"
+```
+
+---
+
+## Mesh sync
+
+Mesh endpoints synchronize memory between two agentmemory instances over HTTP. Both instances must have `AGENTMEMORY_SECRET` set to the same value.
+
+### Register a peer
+
+`POST /agentmemory/mesh/peers`
+
+<ParamField body="url" type="string" required>Base URL of the peer instance, for example `http://192.168.1.10:3111`.</ParamField>
+<ParamField body="name" type="string" required>Human-readable name for the peer.</ParamField>
+<ParamField body="sharedScopes" type="string[]">Memory scopes to share with this peer.</ParamField>
+
+```bash
+curl -X POST http://localhost:3111/agentmemory/mesh/peers \
+  -H "Authorization: Bearer your-secret" \
+  -H "Content-Type: application/json" \
+  -d '{"url": "http://192.168.1.10:3111", "name": "workstation-b"}'
+```
+
+### Sync with peers
+
+`POST /agentmemory/mesh/sync`
+
+Pushes local changes to registered peers and pulls their changes.
+
+<ParamField body="peerId" type="string">Sync with a specific peer only. Omit to sync all peers.</ParamField>
+<ParamField body="direction" type="string">Sync direction: `push`, `pull`, or `bidirectional` (default).</ParamField>
+
+```bash
+curl -X POST http://localhost:3111/agentmemory/mesh/sync \
+  -H "Authorization: Bearer your-secret" \
+  -H "Content-Type: application/json" \
+  -d '{"direction": "bidirectional"}'
+```
+
+---
+
+## Actions
+
+Actions are tracked work items with priority, status, dependencies, and optional agent assignments. Together with leases and the frontier endpoint, they enable multi-agent task orchestration.
+
+### Create an action
+
+`POST /agentmemory/actions`
+
+<ParamField body="title" type="string" required>Action title.</ParamField>
+<ParamField body="description" type="string">Detailed description.</ParamField>
+<ParamField body="priority" type="number">Priority (higher numbers are higher priority).</ParamField>
+<ParamField body="createdBy" type="string">Agent or user that created the action.</ParamField>
+<ParamField body="project" type="string">Project this action belongs to.</ParamField>
+<ParamField body="tags" type="string[]">Tags for filtering.</ParamField>
+<ParamField body="parentId" type="string">Parent action ID for hierarchical decomposition.</ParamField>
+<ParamField body="edges" type="object[]">Dependency edges to other actions. Each edge has `type` and `targetActionId`.</ParamField>
+
+```bash
+curl -X POST http://localhost:3111/agentmemory/actions \
+  -H "Authorization: Bearer your-secret" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "title": "Write migration for users table",
+    "priority": 2,
+    "project": "/home/user/myapp",
+    "createdBy": "agent-a"
+  }'
+```
+
+### Get the frontier (unblocked actions)
+
+`GET /agentmemory/frontier`
+
+Returns actions that have no unresolved dependencies and can be started immediately, ordered by priority.
+
+<ParamField query="project" type="string">Filter to a specific project.</ParamField>
+<ParamField query="agentId" type="string">Filter to actions assigned to this agent.</ParamField>
+<ParamField query="limit" type="number">Maximum actions to return.</ParamField>
+
+```bash
+curl "http://localhost:3111/agentmemory/frontier?project=/home/user/myapp" \
+  -H "Authorization: Bearer your-secret"
+```
+
+### Get next action for an agent
+
+`GET /agentmemory/next`
+
+Returns the single highest-priority unblocked action for a given agent. Convenience wrapper around the frontier.
+
+<ParamField query="project" type="string">Filter to a specific project.</ParamField>
+<ParamField query="agentId" type="string">Agent to find the next action for.</ParamField>
+
+```bash
+curl "http://localhost:3111/agentmemory/next?agentId=agent-a" \
+  -H "Authorization: Bearer your-secret"
+```
+
+---
+
+## Sentinels
+
+Sentinels are persistent watchers that monitor memory for conditions and trigger responses when conditions are met.
+
+### Create a sentinel
+
+`POST /agentmemory/sentinels`
+
+<ParamField body="name" type="string" required>Sentinel name.</ParamField>
+
+```bash
+curl -X POST http://localhost:3111/agentmemory/sentinels \
+  -H "Authorization: Bearer your-secret" \
+  -H "Content-Type: application/json" \
+  -d '{"name": "error-rate-watcher"}'
+```
+
+### Trigger a sentinel manually
+
+`POST /agentmemory/sentinels/trigger`
+
+<ParamField body="sentinelId" type="string" required>ID of the sentinel to trigger.</ParamField>
+
+```bash
+curl -X POST http://localhost:3111/agentmemory/sentinels/trigger \
+  -H "Authorization: Bearer your-secret" \
+  -H "Content-Type: application/json" \
+  -d '{"sentinelId": "sen_001"}'
+```
+
+### Check all sentinels
+
+`POST /agentmemory/sentinels/check`
+
+Evaluates all active sentinels against current memory state and fires any whose conditions are met.
+
+```bash
+curl -X POST http://localhost:3111/agentmemory/sentinels/check \
+  -H "Authorization: Bearer your-secret"
+```
+
+### List sentinels
+
+`GET /agentmemory/sentinels`
+
+<ParamField query="status" type="string">Filter by status.</ParamField>
+<ParamField query="type" type="string">Filter by type.</ParamField>
+
+```bash
+curl http://localhost:3111/agentmemory/sentinels \
+  -H "Authorization: Bearer your-secret"
+```
+
+---
+
+## Sketches
+
+Sketches are lightweight draft idea collections that can be promoted to long-term memories once they are sufficiently developed. They prevent half-formed ideas from polluting the main memory store.
+
+### Create a sketch
+
+`POST /agentmemory/sketches`
+
+<ParamField body="title" type="string" required>Sketch title.</ParamField>
+
+```bash
+curl -X POST http://localhost:3111/agentmemory/sketches \
+  -H "Authorization: Bearer your-secret" \
+  -H "Content-Type: application/json" \
+  -d '{"title": "Ideas for caching strategy"}'
+```
+
+### Add to a sketch
+
+`POST /agentmemory/sketches/add`
+
+<ParamField body="sketchId" type="string" required>Sketch to add content to.</ParamField>
+<ParamField body="title" type="string" required>Title of the new entry.</ParamField>
+
+```bash
+curl -X POST http://localhost:3111/agentmemory/sketches/add \
+  -H "Authorization: Bearer your-secret" \
+  -H "Content-Type: application/json" \
+  -d '{"sketchId": "sk_001", "title": "Consider Redis for session cache"}'
+```
+
+### Promote a sketch to memory
+
+`POST /agentmemory/sketches/promote`
+
+Converts a sketch into a permanent long-term memory.
+
+<ParamField body="sketchId" type="string" required>Sketch to promote.</ParamField>
+
+```bash
+curl -X POST http://localhost:3111/agentmemory/sketches/promote \
+  -H "Authorization: Bearer your-secret" \
+  -H "Content-Type: application/json" \
+  -d '{"sketchId": "sk_001"}'
+```
+
+### Discard a sketch
+
+`POST /agentmemory/sketches/discard`
+
+<ParamField body="sketchId" type="string" required>Sketch to discard.</ParamField>
+
+```bash
+curl -X POST http://localhost:3111/agentmemory/sketches/discard \
+  -H "Authorization: Bearer your-secret" \
+  -H "Content-Type: application/json" \
+  -d '{"sketchId": "sk_001"}'
+```

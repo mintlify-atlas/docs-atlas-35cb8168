@@ -1,0 +1,303 @@
+---
+title: "agentmemory memory storage REST endpoints"
+description: "REST endpoints for capturing observations, saving long-term memories, deleting memories, compressing files, and exporting or importing all agentmemory data."
+---
+
+These endpoints write to and delete from the agentmemory store. Use `observe` to feed raw hook payloads from your agent's tool calls, `remember` to persist deliberate insights and decisions, `forget` to remove stale data, and `compress-file` to shrink large markdown files while preserving their structural content. The `export` and `import` endpoints cover full data portability.
+
+<Note>
+  All endpoints below require `Authorization: Bearer <secret>` when `AGENTMEMORY_SECRET` is set.
+</Note>
+
+---
+
+## Capture an observation
+
+`POST /agentmemory/observe`
+
+Submits a raw hook payload from an agent tool call. agentmemory compresses and deduplicates the observation before storing it. This is the primary ingestion path used by the hook scripts and Claude Code hooks.
+
+### Request body
+
+<ParamField body="hookType" type="string" required>
+  The lifecycle event that triggered this observation. One of: `session_start`, `prompt_submit`, `pre_tool_use`, `post_tool_use`, `post_tool_failure`, `pre_compact`, `subagent_start`, `subagent_stop`, `notification`, `task_completed`, `stop`, `session_end`.
+</ParamField>
+
+<ParamField body="sessionId" type="string" required>
+  Active session ID this observation belongs to.
+</ParamField>
+
+<ParamField body="project" type="string" required>
+  Project identifier (typically the root path of the codebase).
+</ParamField>
+
+<ParamField body="cwd" type="string" required>
+  Working directory at the time of the observation.
+</ParamField>
+
+<ParamField body="timestamp" type="string" required>
+  ISO 8601 timestamp when the event occurred.
+</ParamField>
+
+<ParamField body="data" type="object">
+  Tool-specific payload. For `post_tool_use` events this typically includes `tool_name`, `tool_input`, and `tool_response`.
+</ParamField>
+
+### Response
+
+<ResponseField name="id" type="string">
+  Content-addressable ID of the stored observation.
+</ResponseField>
+
+<ResponseField name="deduped" type="boolean">
+  `true` if an identical observation already existed and this submission was a no-op.
+</ResponseField>
+
+### Example
+
+```bash
+curl -X POST http://localhost:3111/agentmemory/observe \
+  -H "Authorization: Bearer your-secret" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "hookType": "post_tool_use",
+    "sessionId": "550e8400-e29b-41d4-a716-446655440000",
+    "project": "/home/user/myapp",
+    "cwd": "/home/user/myapp",
+    "timestamp": "2025-04-17T10:05:00.000Z",
+    "data": {
+      "tool_name": "Write",
+      "tool_input": { "filePath": "src/auth.ts" },
+      "tool_response": "File written successfully"
+    }
+  }'
+```
+
+```json
+{ "id": "obs_a3f9b2c1d4e5", "deduped": false }
+```
+
+---
+
+## Save a long-term memory
+
+`POST /agentmemory/remember`
+
+Saves an explicit insight, decision, pattern, or preference to long-term memory. Unlike observations (which are raw events), memories are curated knowledge that survives session boundaries and surfaces in future context injections.
+
+### Request body
+
+<ParamField body="content" type="string" required>
+  The memory content. Write as a self-contained factual statement, for example: "Use `zod` for request validation — `yup` was removed in favor of zod in PR #42."
+</ParamField>
+
+<ParamField body="type" type="string">
+  Memory type. One of: `pattern`, `preference`, `architecture`, `bug`, `workflow`, `fact`. Defaults to `fact`.
+</ParamField>
+
+<ParamField body="concepts" type="string[]">
+  Keywords and concept tags to aid retrieval. These are merged with auto-extracted concepts.
+</ParamField>
+
+<ParamField body="files" type="string[]">
+  File paths associated with this memory. Used to surface the memory during file-context enrichment.
+</ParamField>
+
+### Response
+
+<ResponseField name="id" type="string">Memory ID.</ResponseField>
+<ResponseField name="action" type="string">`created` or `updated` if a similar memory was evolved.</ResponseField>
+<ResponseField name="strength" type="number">Initial strength score (0–1).</ResponseField>
+
+### Example
+
+```bash
+curl -X POST http://localhost:3111/agentmemory/remember \
+  -H "Authorization: Bearer your-secret" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "content": "Database migrations must be run manually after deploying — auto-migration is disabled in production.",
+    "type": "workflow",
+    "concepts": ["database", "migrations", "deployment"],
+    "files": ["db/migrate.ts"]
+  }'
+```
+
+```json
+{ "id": "mem_b1c2d3e4f5", "action": "created", "strength": 0.8 }
+```
+
+---
+
+## Delete observations or memories
+
+`POST /agentmemory/forget`
+
+Removes a session's observations, a specific memory, or both. At least one of `sessionId` or `memoryId` is required.
+
+### Request body
+
+<ParamField body="sessionId" type="string">
+  Delete all observations linked to this session ID.
+</ParamField>
+
+<ParamField body="observationIds" type="string[]">
+  Delete specific observation IDs within the session.
+</ParamField>
+
+<ParamField body="memoryId" type="string">
+  Delete a specific long-term memory by ID.
+</ParamField>
+
+### Response
+
+<ResponseField name="deleted" type="number">
+  Count of items removed from the store.
+</ResponseField>
+
+<ResponseField name="success" type="boolean">
+  `true` when the operation completed without errors.
+</ResponseField>
+
+### Example — delete a session
+
+```bash
+curl -X POST http://localhost:3111/agentmemory/forget \
+  -H "Authorization: Bearer your-secret" \
+  -H "Content-Type: application/json" \
+  -d '{"sessionId": "550e8400-e29b-41d4-a716-446655440000"}'
+```
+
+```json
+{ "deleted": 24, "success": true }
+```
+
+### Example — delete a memory
+
+```bash
+curl -X POST http://localhost:3111/agentmemory/forget \
+  -H "Authorization: Bearer your-secret" \
+  -H "Content-Type: application/json" \
+  -d '{"memoryId": "mem_b1c2d3e4f5"}'
+```
+
+---
+
+## Compress a markdown file
+
+`POST /agentmemory/compress-file`
+
+Reduces the size of a markdown file by condensing verbose prose while preserving headings, code blocks, tables, and list structure. Useful for large CLAUDE.md or README files that inflate your agent's context window.
+
+### Request body
+
+<ParamField body="filePath" type="string" required>
+  Absolute path to the markdown file to compress. The file is modified in place.
+</ParamField>
+
+### Response
+
+<ResponseField name="success" type="boolean">Whether compression succeeded.</ResponseField>
+<ResponseField name="originalSize" type="number">File size in bytes before compression.</ResponseField>
+<ResponseField name="compressedSize" type="number">File size in bytes after compression.</ResponseField>
+<ResponseField name="ratio" type="number">Compression ratio (compressedSize / originalSize).</ResponseField>
+
+### Example
+
+```bash
+curl -X POST http://localhost:3111/agentmemory/compress-file \
+  -H "Authorization: Bearer your-secret" \
+  -H "Content-Type: application/json" \
+  -d '{"filePath": "/home/user/myapp/CLAUDE.md"}'
+```
+
+```json
+{ "success": true, "originalSize": 12480, "compressedSize": 4230, "ratio": 0.34 }
+```
+
+---
+
+## List long-term memories
+
+`GET /agentmemory/memories`
+
+Returns all stored long-term memories. Pass `latest=true` to filter to only the most recent version of each memory chain (recommended for most use cases).
+
+### Query parameters
+
+<ParamField query="latest" type="boolean">
+  When `true`, only returns memories where `isLatest` is `true`. Filters out superseded versions.
+</ParamField>
+
+### Response
+
+<ResponseField name="memories" type="object[]">
+  Array of `Memory` objects with `id`, `type`, `title`, `content`, `concepts`, `files`, `strength`, `version`, and `isLatest`.
+</ResponseField>
+
+### Example
+
+```bash
+curl "http://localhost:3111/agentmemory/memories?latest=true" \
+  -H "Authorization: Bearer your-secret"
+```
+
+---
+
+## Export all memory data
+
+`GET /agentmemory/export`
+
+Exports the complete memory store as a single JSON object. Use this for backups, migration between machines, or sharing a memory state with a teammate.
+
+### Response
+
+Returns a JSON export object containing `sessions`, `memories`, `semanticMemories`, `lessons`, `relations`, `graphNodes`, `graphEdges`, and metadata fields including `version` and `exportedAt`.
+
+### Example
+
+```bash
+curl http://localhost:3111/agentmemory/export \
+  -H "Authorization: Bearer your-secret" \
+  -o memory-export.json
+```
+
+---
+
+## Import memory data
+
+`POST /agentmemory/import`
+
+Imports a previously exported memory snapshot. Supports three merge strategies.
+
+### Request body
+
+<ParamField body="exportData" type="object" required>
+  The full export object returned by `GET /agentmemory/export`. Must include a valid `version` field.
+</ParamField>
+
+<ParamField body="strategy" type="string">
+  How to handle conflicts between the import and existing data. One of:
+  - `merge` (default) — add imported records that do not already exist
+  - `replace` — overwrite existing records with imported ones
+  - `skip` — skip any record whose ID already exists
+</ParamField>
+
+### Response
+
+<ResponseField name="imported" type="object">
+  Counts of records imported per collection, for example `{ "memories": 42, "sessions": 8 }`.
+</ResponseField>
+
+<ResponseField name="skipped" type="number">
+  Records skipped due to strategy or version conflicts.
+</ResponseField>
+
+### Example
+
+```bash
+curl -X POST http://localhost:3111/agentmemory/import \
+  -H "Authorization: Bearer your-secret" \
+  -H "Content-Type: application/json" \
+  -d "{\"exportData\": $(cat memory-export.json), \"strategy\": \"merge\"}"
+```

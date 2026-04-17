@@ -1,0 +1,1183 @@
+---
+title: "agentmemory extended MCP tools reference"
+description: "Reference for all 44 MCP tools when AGENTMEMORY_TOOLS=all: advanced memory management, multi-agent coordination, governance deletion, sentinels, and sketches."
+---
+
+When `AGENTMEMORY_TOOLS=all` is set, agentmemory exposes all 44 tools, including everything in the [core set](/api/mcp-core-tools) plus the extended tools documented here. Extended tools cover advanced memory management, knowledge graph traversal, team sharing, action tracking, multi-agent coordination, event-driven sentinels, and more.
+
+**Enable extended tools:**
+
+```bash
+# ~/.agentmemory/.env
+AGENTMEMORY_TOOLS=all
+```
+
+Restart the MCP server after changing this value.
+
+---
+
+## Memory management
+
+<AccordionGroup>
+
+<Accordion title="memory_timeline">
+
+Retrieve chronological observations around an anchor point — useful for understanding what happened before and after a specific event or date.
+
+<ParamField body="anchor" type="string" required>
+  Anchor point. Accepts an ISO 8601 date string (for example, `"2025-03-15"`) or a keyword to anchor on.
+</ParamField>
+
+<ParamField body="project" type="string">
+  Filter observations by project path.
+</ParamField>
+
+<ParamField body="before" type="number">
+  Number of observations to return before the anchor. Default: `5`.
+</ParamField>
+
+<ParamField body="after" type="number">
+  Number of observations to return after the anchor. Default: `5`.
+</ParamField>
+
+**Example:**
+
+```json
+{
+  "name": "memory_timeline",
+  "arguments": {
+    "anchor": "2025-04-01",
+    "before": 3,
+    "after": 3
+  }
+}
+```
+
+</Accordion>
+
+<Accordion title="memory_profile">
+
+Retrieve the user or project profile: top concepts, most-referenced files, and detected patterns. Useful at the start of a session to orient the agent.
+
+<ParamField body="project" type="string" required>
+  Project path to build the profile for.
+</ParamField>
+
+<ParamField body="refresh" type="string">
+  Set to `"true"` to force a full rebuild of the profile rather than returning the cached version.
+</ParamField>
+
+**Example:**
+
+```json
+{
+  "name": "memory_profile",
+  "arguments": {
+    "project": "/home/user/myproject"
+  }
+}
+```
+
+</Accordion>
+
+<Accordion title="memory_relations">
+
+Query the memory relationship graph for a specific memory. Returns connected memories and the typed edges between them.
+
+<ParamField body="memoryId" type="string" required>
+  ID of the memory to find relations for.
+</ParamField>
+
+<ParamField body="maxHops" type="number">
+  Maximum traversal depth. Default: `2`.
+</ParamField>
+
+<ParamField body="minConfidence" type="number">
+  Minimum edge confidence to include, from `0` to `1`. Default: `0`.
+</ParamField>
+
+**Example:**
+
+```json
+{
+  "name": "memory_relations",
+  "arguments": {
+    "memoryId": "mem_abc123",
+    "maxHops": 2,
+    "minConfidence": 0.5
+  }
+}
+```
+
+</Accordion>
+
+<Accordion title="memory_graph_query">
+
+Query the knowledge graph for entities and relationships. Supports BFS traversal from a starting node, filtering by node type, or searching nodes by name.
+
+<ParamField body="startNodeId" type="string">
+  Starting node ID for traversal. Omit to search by name instead.
+</ParamField>
+
+<ParamField body="nodeType" type="string">
+  Filter results to a specific node type.
+</ParamField>
+
+<ParamField body="maxDepth" type="number">
+  Maximum BFS depth. Default: `3`. Maximum: `5`.
+</ParamField>
+
+<ParamField body="query" type="string">
+  Search nodes by name.
+</ParamField>
+
+**Example:**
+
+```json
+{
+  "name": "memory_graph_query",
+  "arguments": {
+    "query": "authentication",
+    "maxDepth": 2
+  }
+}
+```
+
+</Accordion>
+
+<Accordion title="memory_export">
+
+Export all memory data as a JSON object. Includes observations, memories, sessions, and graph data.
+
+This tool takes no parameters.
+
+**Example:**
+
+```json
+{
+  "name": "memory_export",
+  "arguments": {}
+}
+```
+
+</Accordion>
+
+<Accordion title="memory_patterns">
+
+Detect recurring patterns across sessions. Returns patterns by frequency, including common workflows, repeated errors, and habitual decisions.
+
+<ParamField body="project" type="string">
+  Project path to scope the pattern analysis to.
+</ParamField>
+
+**Example:**
+
+```json
+{
+  "name": "memory_patterns",
+  "arguments": {
+    "project": "/home/user/myproject"
+  }
+}
+```
+
+</Accordion>
+
+<Accordion title="memory_file_history">
+
+Get past observations about specific files. Returns all observations that reference the given file paths, optionally scoped to a session.
+
+<ParamField body="files" type="string" required>
+  Comma-separated file paths to look up.
+</ParamField>
+
+<ParamField body="sessionId" type="string">
+  Session ID to exclude from results (typically the current session).
+</ParamField>
+
+**Example:**
+
+```json
+{
+  "name": "memory_file_history",
+  "arguments": {
+    "files": "src/auth.ts,src/middleware.ts"
+  }
+}
+```
+
+</Accordion>
+
+<Accordion title="memory_compress_file">
+
+Compress a Markdown file to reduce token usage while preserving headings, URLs, and code blocks. Creates a `.original.md` backup before writing the compressed version.
+
+<ParamField body="filePath" type="string" required>
+  Path to the Markdown file to compress.
+</ParamField>
+
+**Example:**
+
+```json
+{
+  "name": "memory_compress_file",
+  "arguments": {
+    "filePath": "/home/user/myproject/NOTES.md"
+  }
+}
+```
+
+</Accordion>
+
+<Accordion title="memory_claude_bridge_sync">
+
+Sync memory state to or from Claude Code's native `MEMORY.md` file. Use `read` to import content from `MEMORY.md` into the memory store, or `write` to export the current memory state back to `MEMORY.md`.
+
+<ParamField body="direction" type="string" required>
+  Direction of sync. `"read"` imports from `MEMORY.md`; `"write"` exports to `MEMORY.md`.
+</ParamField>
+
+**Example:**
+
+```json
+{
+  "name": "memory_claude_bridge_sync",
+  "arguments": {
+    "direction": "write"
+  }
+}
+```
+
+</Accordion>
+
+</AccordionGroup>
+
+---
+
+## Team and governance
+
+<AccordionGroup>
+
+<Accordion title="memory_team_share">
+
+Share a memory or observation with all team members. Shared items appear in each member's team feed.
+
+<ParamField body="itemId" type="string" required>
+  ID of the memory or observation to share.
+</ParamField>
+
+<ParamField body="itemType" type="string" required>
+  Type of item to share. One of `observation`, `memory`, or `pattern`.
+</ParamField>
+
+**Example:**
+
+```json
+{
+  "name": "memory_team_share",
+  "arguments": {
+    "itemId": "obs_xyz789",
+    "itemType": "observation"
+  }
+}
+```
+
+</Accordion>
+
+<Accordion title="memory_team_feed">
+
+Retrieve recent items shared by all team members.
+
+<ParamField body="limit" type="number">
+  Maximum number of items to return. Default: `20`.
+</ParamField>
+
+**Example:**
+
+```json
+{
+  "name": "memory_team_feed",
+  "arguments": {
+    "limit": 10
+  }
+}
+```
+
+</Accordion>
+
+<Accordion title="memory_audit">
+
+View the audit trail of memory operations. Useful for reviewing what was saved, deleted, or modified and by which agent.
+
+<ParamField body="operation" type="string">
+  Filter by operation type (for example, `"delete"`, `"save"`).
+</ParamField>
+
+<ParamField body="limit" type="number">
+  Maximum number of entries to return. Default: `50`.
+</ParamField>
+
+**Example:**
+
+```json
+{
+  "name": "memory_audit",
+  "arguments": {
+    "operation": "delete",
+    "limit": 20
+  }
+}
+```
+
+</Accordion>
+
+<Accordion title="memory_governance_delete">
+
+Delete specific memories with a full audit trail. Each deletion is logged with the reason provided.
+
+<ParamField body="memoryIds" type="string" required>
+  Comma-separated memory IDs to delete.
+</ParamField>
+
+<ParamField body="reason" type="string">
+  Reason for deletion, recorded in the audit log.
+</ParamField>
+
+**Example:**
+
+```json
+{
+  "name": "memory_governance_delete",
+  "arguments": {
+    "memoryIds": "mem_abc123,mem_def456",
+    "reason": "Outdated after architecture migration"
+  }
+}
+```
+
+</Accordion>
+
+</AccordionGroup>
+
+---
+
+## Versioning
+
+<AccordionGroup>
+
+<Accordion title="memory_snapshot_create">
+
+Create a git-versioned snapshot of the current memory state. Snapshots can be used to restore memory to a known-good state.
+
+<ParamField body="message" type="string">
+  Description of the snapshot.
+</ParamField>
+
+**Example:**
+
+```json
+{
+  "name": "memory_snapshot_create",
+  "arguments": {
+    "message": "Before major auth refactor"
+  }
+}
+```
+
+</Accordion>
+
+</AccordionGroup>
+
+---
+
+## Actions and workflow
+
+<AccordionGroup>
+
+<Accordion title="memory_action_create">
+
+Create an actionable work item with typed dependencies. Actions track what agents need to do and how work items relate to each other.
+
+<ParamField body="title" type="string" required>
+  Action title.
+</ParamField>
+
+<ParamField body="description" type="string">
+  Detailed description of the work to be done.
+</ParamField>
+
+<ParamField body="priority" type="number">
+  Priority from `1` to `10`. Higher values indicate higher priority.
+</ParamField>
+
+<ParamField body="project" type="string">
+  Project path this action belongs to.
+</ParamField>
+
+<ParamField body="tags" type="string">
+  Comma-separated tags.
+</ParamField>
+
+<ParamField body="parentId" type="string">
+  Parent action ID for creating hierarchical action trees.
+</ParamField>
+
+<ParamField body="requires" type="string">
+  Comma-separated action IDs that must be completed before this action can start.
+</ParamField>
+
+**Example:**
+
+```json
+{
+  "name": "memory_action_create",
+  "arguments": {
+    "title": "Migrate users table to UUID primary keys",
+    "description": "Replace integer PKs with UUIDs. Update all foreign keys and indexes.",
+    "priority": 8,
+    "tags": "database,migration"
+  }
+}
+```
+
+</Accordion>
+
+<Accordion title="memory_action_update">
+
+Update an action's status, priority, or outcome. Setting `status` to `"done"` marks the action complete and automatically unblocks any actions that depend on it.
+
+<ParamField body="actionId" type="string" required>
+  ID of the action to update.
+</ParamField>
+
+<ParamField body="status" type="string">
+  New status. One of `pending`, `active`, `done`, `blocked`, or `cancelled`.
+</ParamField>
+
+<ParamField body="result" type="string">
+  Outcome description to record when completing the action.
+</ParamField>
+
+<ParamField body="priority" type="number">
+  New priority from `1` to `10`.
+</ParamField>
+
+**Example:**
+
+```json
+{
+  "name": "memory_action_update",
+  "arguments": {
+    "actionId": "act_abc123",
+    "status": "done",
+    "result": "Migration completed. All foreign keys updated. Deployed to staging."
+  }
+}
+```
+
+</Accordion>
+
+<Accordion title="memory_frontier">
+
+Get all unblocked actions ranked by priority and urgency. Returns the frontier of actionable work — actions with no unsatisfied dependencies.
+
+<ParamField body="project" type="string">
+  Filter by project path.
+</ParamField>
+
+<ParamField body="agentId" type="string">
+  Agent ID to check for lease conflicts. Actions already leased by another agent are excluded.
+</ParamField>
+
+<ParamField body="limit" type="number">
+  Maximum number of results to return. Default: `20`.
+</ParamField>
+
+**Example:**
+
+```json
+{
+  "name": "memory_frontier",
+  "arguments": {
+    "project": "/home/user/myproject",
+    "agentId": "agent-1",
+    "limit": 10
+  }
+}
+```
+
+</Accordion>
+
+<Accordion title="memory_next">
+
+Get the single most important next action to work on. Combines dependency resolution, priority, and recency into a composite score.
+
+<ParamField body="project" type="string">
+  Filter by project path.
+</ParamField>
+
+<ParamField body="agentId" type="string">
+  Current agent ID. Used to avoid returning actions already leased by this agent.
+</ParamField>
+
+**Example:**
+
+```json
+{
+  "name": "memory_next",
+  "arguments": {
+    "agentId": "agent-1"
+  }
+}
+```
+
+</Accordion>
+
+</AccordionGroup>
+
+---
+
+## Multi-agent coordination
+
+<AccordionGroup>
+
+<Accordion title="memory_lease">
+
+Acquire, release, or renew an exclusive lease on an action. Prevents multiple agents from working on the same action simultaneously.
+
+<ParamField body="actionId" type="string" required>
+  ID of the action to lease.
+</ParamField>
+
+<ParamField body="agentId" type="string" required>
+  ID of the agent claiming the lease.
+</ParamField>
+
+<ParamField body="operation" type="string" required>
+  Lease operation. One of `acquire`, `release`, or `renew`.
+</ParamField>
+
+<ParamField body="result" type="string">
+  Result description when releasing. Marks the action as done when provided.
+</ParamField>
+
+<ParamField body="ttlMs" type="number">
+  Lease duration in milliseconds. Default: `600000` (10 minutes). Maximum: `3600000` (1 hour).
+</ParamField>
+
+**Example:**
+
+```json
+{
+  "name": "memory_lease",
+  "arguments": {
+    "actionId": "act_abc123",
+    "agentId": "agent-1",
+    "operation": "acquire",
+    "ttlMs": 300000
+  }
+}
+```
+
+</Accordion>
+
+<Accordion title="memory_routine_run">
+
+Instantiate a frozen workflow routine, creating actions for each step with proper dependencies. Routines are reusable action templates.
+
+<ParamField body="routineId" type="string" required>
+  ID of the routine template to instantiate.
+</ParamField>
+
+<ParamField body="project" type="string">
+  Project context for the instantiated actions.
+</ParamField>
+
+<ParamField body="initiatedBy" type="string">
+  ID of the agent starting the routine run.
+</ParamField>
+
+**Example:**
+
+```json
+{
+  "name": "memory_routine_run",
+  "arguments": {
+    "routineId": "routine_deploy_checklist",
+    "project": "/home/user/myproject",
+    "initiatedBy": "agent-1"
+  }
+}
+```
+
+</Accordion>
+
+<Accordion title="memory_signal_send">
+
+Send a message to another agent or broadcast to all agents. Supports threading, typed messages, and TTL expiration.
+
+<ParamField body="from" type="string" required>
+  Sender agent ID.
+</ParamField>
+
+<ParamField body="to" type="string">
+  Recipient agent ID. Omit to broadcast to all agents.
+</ParamField>
+
+<ParamField body="content" type="string" required>
+  Message content.
+</ParamField>
+
+<ParamField body="type" type="string">
+  Message type. One of `info`, `request`, `response`, `alert`, or `handoff`.
+</ParamField>
+
+<ParamField body="replyTo" type="string">
+  Signal ID to reply to. Automatically threads the message.
+</ParamField>
+
+**Example:**
+
+```json
+{
+  "name": "memory_signal_send",
+  "arguments": {
+    "from": "agent-1",
+    "to": "agent-2",
+    "content": "Migration complete. Database is ready for the API update.",
+    "type": "handoff"
+  }
+}
+```
+
+</Accordion>
+
+<Accordion title="memory_signal_read">
+
+Read messages for an agent. Automatically marks delivered messages as read.
+
+<ParamField body="agentId" type="string" required>
+  Agent to read messages for.
+</ParamField>
+
+<ParamField body="unreadOnly" type="string">
+  Set to `"true"` to retrieve only unread messages.
+</ParamField>
+
+<ParamField body="threadId" type="string">
+  Filter to a specific conversation thread.
+</ParamField>
+
+<ParamField body="limit" type="number">
+  Maximum number of messages to return. Default: `50`.
+</ParamField>
+
+**Example:**
+
+```json
+{
+  "name": "memory_signal_read",
+  "arguments": {
+    "agentId": "agent-2",
+    "unreadOnly": "true"
+  }
+}
+```
+
+</Accordion>
+
+<Accordion title="memory_checkpoint">
+
+Create or resolve an external checkpoint that gates action progress. Checkpoints represent external conditions — CI results, approvals, or deploy status — that must be satisfied before dependent actions can proceed.
+
+<ParamField body="operation" type="string" required>
+  Operation to perform. One of `create`, `resolve`, or `list`.
+</ParamField>
+
+<ParamField body="name" type="string">
+  Checkpoint name. Required when `operation` is `create`.
+</ParamField>
+
+<ParamField body="checkpointId" type="string">
+  ID of the checkpoint to resolve. Required when `operation` is `resolve`.
+</ParamField>
+
+<ParamField body="status" type="string">
+  Resolution status. One of `passed` or `failed`. Required when `operation` is `resolve`.
+</ParamField>
+
+<ParamField body="type" type="string">
+  Checkpoint type. One of `ci`, `approval`, `deploy`, `external`, or `timer`.
+</ParamField>
+
+<ParamField body="linkedActionIds" type="string">
+  Comma-separated action IDs that this checkpoint gates. Required when `operation` is `create`.
+</ParamField>
+
+**Example:**
+
+```json
+{
+  "name": "memory_checkpoint",
+  "arguments": {
+    "operation": "create",
+    "name": "CI pipeline for auth PR",
+    "type": "ci",
+    "linkedActionIds": "act_abc123,act_def456"
+  }
+}
+```
+
+</Accordion>
+
+<Accordion title="memory_mesh_sync">
+
+Sync memories and actions with peer agentmemory instances for multi-agent collaboration.
+
+<ParamField body="peerId" type="string">
+  Specific peer instance ID to sync with. Omit to sync with all known peers.
+</ParamField>
+
+<ParamField body="direction" type="string">
+  Sync direction. One of `push`, `pull`, or `both`. Default: `"both"`.
+</ParamField>
+
+**Example:**
+
+```json
+{
+  "name": "memory_mesh_sync",
+  "arguments": {
+    "direction": "pull"
+  }
+}
+```
+
+</Accordion>
+
+</AccordionGroup>
+
+---
+
+## Event-driven sentinels
+
+<AccordionGroup>
+
+<Accordion title="memory_sentinel_create">
+
+Create an event-driven sentinel that watches for a condition and automatically unblocks gated actions when triggered. Supports webhooks, timers, thresholds, pattern matches, and approvals.
+
+<ParamField body="name" type="string" required>
+  Sentinel name.
+</ParamField>
+
+<ParamField body="type" type="string" required>
+  Sentinel type. One of `webhook`, `timer`, `threshold`, `pattern`, `approval`, or `custom`.
+</ParamField>
+
+<ParamField body="config" type="string">
+  JSON configuration specific to the sentinel type.
+
+  - `timer`: `{"durationMs": 60000}`
+  - `threshold`: `{"metric": "error_rate", "operator": "gt", "value": 0.05}`
+  - `pattern`: `{"pattern": "BUILD FAILED"}`
+  - `webhook`: `{"path": "/webhooks/ci-complete"}`
+</ParamField>
+
+<ParamField body="linkedActionIds" type="string">
+  Comma-separated action IDs to gate on this sentinel.
+</ParamField>
+
+<ParamField body="expiresInMs" type="number">
+  Auto-expire the sentinel after this many milliseconds.
+</ParamField>
+
+**Example:**
+
+```json
+{
+  "name": "memory_sentinel_create",
+  "arguments": {
+    "name": "Wait for CI to pass",
+    "type": "webhook",
+    "config": "{\"path\": \"/webhooks/ci-complete\"}",
+    "linkedActionIds": "act_abc123"
+  }
+}
+```
+
+</Accordion>
+
+<Accordion title="memory_sentinel_trigger">
+
+Externally fire a sentinel, providing an optional result payload. Unblocks any actions gated on this sentinel.
+
+<ParamField body="sentinelId" type="string" required>
+  ID of the sentinel to trigger.
+</ParamField>
+
+<ParamField body="result" type="string">
+  JSON result payload to attach to the trigger event.
+</ParamField>
+
+**Example:**
+
+```json
+{
+  "name": "memory_sentinel_trigger",
+  "arguments": {
+    "sentinelId": "sent_abc123",
+    "result": "{\"status\": \"passed\", \"buildId\": \"build-42\"}"
+  }
+}
+```
+
+</Accordion>
+
+</AccordionGroup>
+
+---
+
+## Sketches
+
+<AccordionGroup>
+
+<Accordion title="memory_sketch_create">
+
+Create an ephemeral action graph for exploratory work. Sketches auto-expire after their TTL and can be promoted to permanent actions or discarded.
+
+<ParamField body="title" type="string" required>
+  Sketch title.
+</ParamField>
+
+<ParamField body="description" type="string">
+  Description of what this sketch explores.
+</ParamField>
+
+<ParamField body="expiresInMs" type="number">
+  Time-to-live in milliseconds. Default: `3600000` (1 hour).
+</ParamField>
+
+<ParamField body="project" type="string">
+  Project context.
+</ParamField>
+
+**Example:**
+
+```json
+{
+  "name": "memory_sketch_create",
+  "arguments": {
+    "title": "Explore caching strategy options",
+    "description": "Compare Redis, in-memory, and edge caching before committing to an approach",
+    "expiresInMs": 7200000
+  }
+}
+```
+
+</Accordion>
+
+<Accordion title="memory_sketch_promote">
+
+Promote a sketch's ephemeral actions to permanent actions. Makes the exploratory work official and removes the auto-expiry.
+
+<ParamField body="sketchId" type="string" required>
+  ID of the sketch to promote.
+</ParamField>
+
+<ParamField body="project" type="string">
+  Override the project path for the promoted actions.
+</ParamField>
+
+**Example:**
+
+```json
+{
+  "name": "memory_sketch_promote",
+  "arguments": {
+    "sketchId": "sketch_abc123"
+  }
+}
+```
+
+</Accordion>
+
+<Accordion title="memory_crystallize">
+
+Compress completed action chains into compact crystal digests using LLM summarization. Extracts narrative, key outcomes, files affected, and lessons learned.
+
+<ParamField body="actionIds" type="string" required>
+  Comma-separated IDs of completed actions to crystallize.
+</ParamField>
+
+<ParamField body="project" type="string">
+  Project context.
+</ParamField>
+
+<ParamField body="sessionId" type="string">
+  Session context.
+</ParamField>
+
+**Example:**
+
+```json
+{
+  "name": "memory_crystallize",
+  "arguments": {
+    "actionIds": "act_abc123,act_def456,act_ghi789"
+  }
+}
+```
+
+</Accordion>
+
+</AccordionGroup>
+
+---
+
+## Diagnostics and repair
+
+<AccordionGroup>
+
+<Accordion title="memory_heal">
+
+Auto-fix all fixable issues found by diagnostics. Unblocks stuck actions, expires stale leases, and cleans up orphaned data. Run `memory_diagnose` first to preview the issues, then `memory_heal` to resolve them.
+
+<ParamField body="categories" type="string">
+  Comma-separated subsystem categories to heal. Omit to heal all.
+</ParamField>
+
+<ParamField body="dryRun" type="string">
+  Set to `"true"` to report what would be fixed without making any changes.
+</ParamField>
+
+**Example:**
+
+```json
+{
+  "name": "memory_heal",
+  "arguments": {
+    "dryRun": "true"
+  }
+}
+```
+
+</Accordion>
+
+</AccordionGroup>
+
+---
+
+## Faceted search
+
+<AccordionGroup>
+
+<Accordion title="memory_facet_tag">
+
+Attach a structured tag in `dimension:value` format to an action, memory, or observation for multi-dimensional categorization.
+
+<ParamField body="targetId" type="string" required>
+  ID of the item to tag.
+</ParamField>
+
+<ParamField body="targetType" type="string" required>
+  Type of item. One of `action`, `memory`, or `observation`.
+</ParamField>
+
+<ParamField body="dimension" type="string" required>
+  Tag dimension (for example, `"priority"`, `"team"`, `"status"`).
+</ParamField>
+
+<ParamField body="value" type="string" required>
+  Tag value (for example, `"urgent"`, `"backend"`, `"reviewed"`).
+</ParamField>
+
+**Example:**
+
+```json
+{
+  "name": "memory_facet_tag",
+  "arguments": {
+    "targetId": "act_abc123",
+    "targetType": "action",
+    "dimension": "team",
+    "value": "backend"
+  }
+}
+```
+
+</Accordion>
+
+<Accordion title="memory_facet_query">
+
+Query items by facet tags using AND/OR logic. For example, find all actions tagged `priority:urgent` AND `team:backend`.
+
+<ParamField body="matchAll" type="string">
+  Comma-separated `dimension:value` pairs. All must match (AND logic). For example: `"priority:urgent,team:backend"`.
+</ParamField>
+
+<ParamField body="matchAny" type="string">
+  Comma-separated `dimension:value` pairs. At least one must match (OR logic).
+</ParamField>
+
+<ParamField body="targetType" type="string">
+  Filter results to a specific item type. One of `action`, `memory`, or `observation`.
+</ParamField>
+
+**Example:**
+
+```json
+{
+  "name": "memory_facet_query",
+  "arguments": {
+    "matchAll": "priority:urgent,team:backend",
+    "targetType": "action"
+  }
+}
+```
+
+</Accordion>
+
+</AccordionGroup>
+
+---
+
+## Provenance
+
+<AccordionGroup>
+
+<Accordion title="memory_verify">
+
+Verify a memory or observation by tracing its citation chain back to source observations and session context. Returns provenance information including confidence scores.
+
+<ParamField body="id" type="string" required>
+  Memory ID or observation ID to verify.
+</ParamField>
+
+**Example:**
+
+```json
+{
+  "name": "memory_verify",
+  "arguments": {
+    "id": "mem_abc123"
+  }
+}
+```
+
+</Accordion>
+
+</AccordionGroup>
+
+---
+
+## Lessons and insights
+
+<AccordionGroup>
+
+<Accordion title="memory_lesson_recall">
+
+Search lessons by query. Returns lessons sorted by confidence and recency. Use this before making decisions to check what the agent has previously learned.
+
+<ParamField body="query" type="string" required>
+  Search query.
+</ParamField>
+
+<ParamField body="project" type="string">
+  Filter by project path.
+</ParamField>
+
+<ParamField body="minConfidence" type="number">
+  Minimum confidence threshold from `0.0` to `1.0`. Default: `0.1`.
+</ParamField>
+
+<ParamField body="limit" type="number">
+  Maximum number of results to return. Default: `10`.
+</ParamField>
+
+**Example:**
+
+```json
+{
+  "name": "memory_lesson_recall",
+  "arguments": {
+    "query": "database migration",
+    "minConfidence": 0.4,
+    "limit": 5
+  }
+}
+```
+
+</Accordion>
+
+<Accordion title="memory_insight_list">
+
+List synthesized insights — higher-order observations derived from patterns across memories, lessons, and crystals. These are produced by `memory_reflect`.
+
+<ParamField body="project" type="string">
+  Filter by project path.
+</ParamField>
+
+<ParamField body="minConfidence" type="number">
+  Minimum confidence threshold. Default: `0`.
+</ParamField>
+
+<ParamField body="limit" type="number">
+  Maximum number of results to return. Default: `50`.
+</ParamField>
+
+**Example:**
+
+```json
+{
+  "name": "memory_insight_list",
+  "arguments": {
+    "minConfidence": 0.6,
+    "limit": 20
+  }
+}
+```
+
+</Accordion>
+
+</AccordionGroup>
+
+---
+
+## Obsidian export
+
+<AccordionGroup>
+
+<Accordion title="memory_obsidian_export">
+
+Export memories, lessons, and crystals as Obsidian-compatible Markdown files with YAML frontmatter and wikilinks. Open the output directory as an Obsidian vault to explore your memory in graph view.
+
+<ParamField body="vaultDir" type="string">
+  Output directory for the exported files. Default: `~/.agentmemory/vault/`.
+</ParamField>
+
+<ParamField body="types" type="string">
+  Comma-separated types to export. One or more of `memories`, `lessons`, `crystals`, `sessions`. Default: all types.
+</ParamField>
+
+**Example:**
+
+```json
+{
+  "name": "memory_obsidian_export",
+  "arguments": {
+    "vaultDir": "/home/user/obsidian/agentmemory",
+    "types": "memories,lessons"
+  }
+}
+```
+
+</Accordion>
+
+</AccordionGroup>
+
+---
+
+<Tip>
+  After enabling extended tools, run `memory_diagnose` to verify the memory subsystems are healthy before starting a long multi-agent session.
+</Tip>

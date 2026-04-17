@@ -1,0 +1,389 @@
+---
+title: "Search and context REST endpoints"
+description: "REST endpoints for hybrid BM25+vector memory search, context string generation, file history enrichment, project profile queries, and knowledge graph traversal."
+---
+
+These endpoints retrieve information from agentmemory. Use `search` or `smart-search` to query observations and memories by keyword or semantic similarity, `context` to build a token-budgeted context string for injection into an agent prompt, `enrich` to pull file-specific history before editing a file, and `graph/query` to traverse the knowledge graph for entity relationships.
+
+<Note>
+  All endpoints below require `Authorization: Bearer <secret>` when `AGENTMEMORY_SECRET` is set.
+</Note>
+
+---
+
+## Search memory
+
+`POST /agentmemory/search`
+
+Full-text and semantic search across compressed observations and memories. Supports BM25 keyword matching, vector similarity, and output format control.
+
+### Request body
+
+<ParamField body="query" type="string" required>
+  Search query string. Non-empty.
+</ParamField>
+
+<ParamField body="limit" type="number">
+  Maximum number of results to return. Must be a positive integer.
+</ParamField>
+
+<ParamField body="project" type="string">
+  Restrict results to a specific project path.
+</ParamField>
+
+<ParamField body="cwd" type="string">
+  Working directory context for relative path resolution.
+</ParamField>
+
+<ParamField body="format" type="string">
+  Output format. One of: `full` (default), `compact`, `narrative`.
+</ParamField>
+
+<ParamField body="token_budget" type="number">
+  Truncate results to fit within this many tokens. Must be a positive integer.
+</ParamField>
+
+### Response
+
+<ResponseField name="results" type="object[]">
+  Ranked list of matching observations and memories.
+  <Expandable title="result properties">
+    <ResponseField name="content" type="string">The matched text.</ResponseField>
+    <ResponseField name="score" type="number">Relevance score (higher is better).</ResponseField>
+    <ResponseField name="sessionId" type="string">Source session ID.</ResponseField>
+    <ResponseField name="timestamp" type="string">When the observation was recorded.</ResponseField>
+    <ResponseField name="type" type="string">Observation or memory type.</ResponseField>
+  </Expandable>
+</ResponseField>
+
+### Example
+
+```bash
+curl -X POST http://localhost:3111/agentmemory/search \
+  -H "Authorization: Bearer your-secret" \
+  -H "Content-Type: application/json" \
+  -d '{"query": "JWT authentication", "limit": 5, "format": "compact"}'
+```
+
+---
+
+## Hybrid smart search
+
+`POST /agentmemory/smart-search`
+
+Combines BM25 keyword search, vector embedding similarity, and knowledge graph expansion into a single ranked result set. Also accepts a list of observation IDs to expand into related content.
+
+### Request body
+
+<ParamField body="query" type="string">
+  Search query. Required unless `expandIds` is provided.
+</ParamField>
+
+<ParamField body="expandIds" type="string[]">
+  Observation IDs to expand via graph traversal. Required unless `query` is provided.
+</ParamField>
+
+<ParamField body="limit" type="number">
+  Maximum number of results to return.
+</ParamField>
+
+### Response
+
+<ResponseField name="results" type="object[]">
+  Combined and re-ranked results from all three search strategies.
+  <Expandable title="result properties">
+    <ResponseField name="content" type="string">Matched content.</ResponseField>
+    <ResponseField name="score" type="number">Composite relevance score.</ResponseField>
+    <ResponseField name="sessionId" type="string">Source session.</ResponseField>
+    <ResponseField name="timestamp" type="string">Observation timestamp.</ResponseField>
+    <ResponseField name="concepts" type="string[]">Concepts associated with this result.</ResponseField>
+    <ResponseField name="files" type="string[]">Files referenced in this result.</ResponseField>
+  </Expandable>
+</ResponseField>
+
+### Example
+
+```bash
+curl -X POST http://localhost:3111/agentmemory/smart-search \
+  -H "Authorization: Bearer your-secret" \
+  -H "Content-Type: application/json" \
+  -d '{"query": "JWT authentication"}'
+```
+
+```json
+{
+  "results": [
+    {
+      "content": "Added JWT middleware to Express app. Tokens expire after 1 hour.",
+      "score": 0.94,
+      "sessionId": "abc123",
+      "timestamp": "2025-04-10T14:22:00.000Z",
+      "concepts": ["jwt", "auth", "express"],
+      "files": ["src/middleware/auth.ts"]
+    }
+  ]
+}
+```
+
+---
+
+## Generate context for a session
+
+`POST /agentmemory/context`
+
+Assembles a context string from the session's observations, related memories, and project history. Used internally by `session/start`, but you can also call it directly to refresh context mid-session or to generate a context string with a custom token budget.
+
+### Request body
+
+<ParamField body="sessionId" type="string" required>
+  Active session ID.
+</ParamField>
+
+<ParamField body="project" type="string" required>
+  Project identifier.
+</ParamField>
+
+<ParamField body="budget" type="number">
+  Maximum tokens for the returned context string. Must be a positive integer. Defaults to the server's configured `tokenBudget`.
+</ParamField>
+
+### Response
+
+<ResponseField name="context" type="string">
+  Assembled context string ready for injection into a system prompt.
+</ResponseField>
+
+<ResponseField name="tokensUsed" type="number">
+  Estimated token count of the returned context string.
+</ResponseField>
+
+### Example
+
+```bash
+curl -X POST http://localhost:3111/agentmemory/context \
+  -H "Authorization: Bearer your-secret" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "sessionId": "550e8400-e29b-41d4-a716-446655440000",
+    "project": "/home/user/myapp",
+    "budget": 4000
+  }'
+```
+
+```json
+{
+  "context": "## Project memory\n\nKey patterns: JWT auth, zod validation...",
+  "tokensUsed": 1240
+}
+```
+
+---
+
+## Enrich files with memory context
+
+`POST /agentmemory/enrich`
+
+Returns file-specific history, relevant memories, and known bugs for a set of files. Call this before editing a file so the agent has the full history of changes to that file.
+
+### Request body
+
+<ParamField body="sessionId" type="string" required>
+  Active session ID.
+</ParamField>
+
+<ParamField body="files" type="string[]" required>
+  Array of file paths to enrich. At least one path is required.
+</ParamField>
+
+<ParamField body="terms" type="string[]">
+  Additional search terms to include alongside the file paths.
+</ParamField>
+
+<ParamField body="toolName" type="string">
+  Name of the tool about to be called. Included in the context for relevance scoring.
+</ParamField>
+
+### Response
+
+<ResponseField name="fileHistory" type="object[]">
+  Past observations that reference the requested files.
+</ResponseField>
+
+<ResponseField name="relevantMemories" type="object[]">
+  Long-term memories associated with the requested files.
+</ResponseField>
+
+<ResponseField name="bugs" type="object[]">
+  Known bugs recorded against these files.
+</ResponseField>
+
+### Example
+
+```bash
+curl -X POST http://localhost:3111/agentmemory/enrich \
+  -H "Authorization: Bearer your-secret" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "sessionId": "550e8400-e29b-41d4-a716-446655440000",
+    "files": ["src/auth.ts", "src/middleware/jwt.ts"]
+  }'
+```
+
+---
+
+## Get project profile
+
+`GET /agentmemory/profile?project=<path>`
+
+Returns the aggregated profile for a project: top concepts, most-touched files, recurring patterns, and session count. Used by the viewer and by agents that want to understand a project before starting work.
+
+### Query parameters
+
+<ParamField query="project" type="string" required>
+  Project path or identifier to retrieve a profile for.
+</ParamField>
+
+### Response
+
+<ResponseField name="project" type="string">Project identifier.</ResponseField>
+<ResponseField name="concepts" type="string[]">Top concepts extracted across all sessions.</ResponseField>
+<ResponseField name="files" type="string[]">Most frequently referenced files.</ResponseField>
+<ResponseField name="patterns" type="string[]">Recurring patterns detected across sessions.</ResponseField>
+<ResponseField name="sessionCount" type="number">Total number of sessions for this project.</ResponseField>
+
+### Example
+
+```bash
+curl "http://localhost:3111/agentmemory/profile?project=/home/user/myapp" \
+  -H "Authorization: Bearer your-secret"
+```
+
+```json
+{
+  "project": "/home/user/myapp",
+  "concepts": ["auth", "migrations", "api", "testing"],
+  "files": ["src/auth.ts", "db/schema.ts"],
+  "patterns": ["Use zod for validation", "Migrations run manually"],
+  "sessionCount": 14
+}
+```
+
+---
+
+## Query the knowledge graph
+
+`POST /agentmemory/graph/query`
+
+Traverses the knowledge graph starting from a node and returns the subgraph up to a specified depth. Use this to explore how concepts, files, and memories are connected.
+
+### Request body
+
+<ParamField body="startNodeId" type="string">
+  ID of the node to start traversal from.
+</ParamField>
+
+<ParamField body="nodeType" type="string">
+  Filter results to nodes of this type (for example, `concept`, `file`, `memory`).
+</ParamField>
+
+<ParamField body="maxDepth" type="number">
+  Maximum traversal depth. Defaults to `2`.
+</ParamField>
+
+<ParamField body="query" type="string">
+  Text query for semantic node matching when no `startNodeId` is provided.
+</ParamField>
+
+### Response
+
+<ResponseField name="nodes" type="object[]">
+  Graph nodes in the result subgraph, each with `id`, `type`, `label`, and `properties`.
+</ResponseField>
+
+<ResponseField name="edges" type="object[]">
+  Edges connecting the returned nodes, each with `source`, `target`, and `type`.
+</ResponseField>
+
+### Example
+
+```bash
+curl -X POST http://localhost:3111/agentmemory/graph/query \
+  -H "Authorization: Bearer your-secret" \
+  -H "Content-Type: application/json" \
+  -d '{"query": "JWT authentication", "maxDepth": 2}'
+```
+
+---
+
+## Create a memory relation
+
+`POST /agentmemory/relations`
+
+Records a directed relationship between two memory or observation nodes in the knowledge graph.
+
+### Request body
+
+<ParamField body="sourceId" type="string" required>
+  ID of the source memory or observation.
+</ParamField>
+
+<ParamField body="targetId" type="string" required>
+  ID of the target memory or observation.
+</ParamField>
+
+<ParamField body="type" type="string" required>
+  Relation type label, for example `supersedes`, `related_to`, `caused_by`.
+</ParamField>
+
+### Response
+
+<ResponseField name="id" type="string">Relation ID.</ResponseField>
+<ResponseField name="success" type="boolean">`true` when the relation was created.</ResponseField>
+
+### Example
+
+```bash
+curl -X POST http://localhost:3111/agentmemory/relations \
+  -H "Authorization: Bearer your-secret" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "sourceId": "mem_b1c2d3e4f5",
+    "targetId": "mem_a9b8c7d6e5",
+    "type": "supersedes"
+  }'
+```
+
+---
+
+## Get timeline around an observation
+
+`POST /agentmemory/timeline`
+
+Returns observations immediately before and after a given anchor observation ID. Useful for understanding the context around a specific event.
+
+### Request body
+
+<ParamField body="anchor" type="string" required>
+  Observation ID to use as the timeline anchor.
+</ParamField>
+
+<ParamField body="project" type="string">
+  Restrict to a specific project.
+</ParamField>
+
+<ParamField body="before" type="number">
+  Number of observations before the anchor to include.
+</ParamField>
+
+<ParamField body="after" type="number">
+  Number of observations after the anchor to include.
+</ParamField>
+
+### Example
+
+```bash
+curl -X POST http://localhost:3111/agentmemory/timeline \
+  -H "Authorization: Bearer your-secret" \
+  -H "Content-Type: application/json" \
+  -d '{"anchor": "obs_a3f9b2c1d4e5", "before": 3, "after": 3}'
+```

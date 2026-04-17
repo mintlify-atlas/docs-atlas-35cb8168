@@ -1,0 +1,192 @@
+---
+title: "Session management REST endpoints"
+description: "REST endpoints for starting and ending memory sessions, which trigger project context injection and automatic session summarization on completion."
+---
+
+Sessions are the top-level grouping unit in agentmemory. Starting a session returns the accumulated project context so your agent can inject it before the first prompt. Ending a session marks it as complete and makes it available for future context retrieval. Observations captured during a session are tied to its ID and are searchable across sessions.
+
+<Note>
+  All session endpoints require `Authorization: Bearer <secret>` when `AGENTMEMORY_SECRET` is set.
+</Note>
+
+---
+
+## Start a session
+
+`POST /agentmemory/session/start`
+
+Creates a new session record and immediately returns the project context assembled from past sessions, memories, and observations. Inject this context into your agent's system prompt before the first user message.
+
+### Request body
+
+<ParamField body="sessionId" type="string" required>
+  Unique identifier for this session. Use a UUID or the identifier provided by your agent framework (for example, Claude Code's `CLAUDE_SESSION_ID`).
+</ParamField>
+
+<ParamField body="project" type="string" required>
+  Project name or path. Used to scope context retrieval and profile building. Typically the root directory path of the codebase.
+</ParamField>
+
+<ParamField body="cwd" type="string" required>
+  Current working directory for the session. Used alongside `project` to resolve relative file paths in observations.
+</ParamField>
+
+### Response
+
+<ResponseField name="session" type="object">
+  The created session record.
+  <Expandable title="session properties">
+    <ResponseField name="id" type="string">Session ID matching the request.</ResponseField>
+    <ResponseField name="project" type="string">Project identifier.</ResponseField>
+    <ResponseField name="cwd" type="string">Working directory.</ResponseField>
+    <ResponseField name="startedAt" type="string">ISO 8601 timestamp.</ResponseField>
+    <ResponseField name="status" type="string">`active` on creation.</ResponseField>
+    <ResponseField name="observationCount" type="number">Always `0` on creation.</ResponseField>
+  </Expandable>
+</ResponseField>
+
+<ResponseField name="context" type="string">
+  Assembled project context string ready for injection into an agent system prompt. May be empty for new projects with no history.
+</ResponseField>
+
+### Example
+
+```bash
+curl -X POST http://localhost:3111/agentmemory/session/start \
+  -H "Authorization: Bearer your-secret" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "sessionId": "550e8400-e29b-41d4-a716-446655440000",
+    "project": "/home/user/myapp",
+    "cwd": "/home/user/myapp"
+  }'
+```
+
+```json
+{
+  "session": {
+    "id": "550e8400-e29b-41d4-a716-446655440000",
+    "project": "/home/user/myapp",
+    "cwd": "/home/user/myapp",
+    "startedAt": "2025-04-17T10:00:00.000Z",
+    "status": "active",
+    "observationCount": 0
+  },
+  "context": "## Project context\n\nLast session (2 days ago): Added JWT authentication middleware..."
+}
+```
+
+---
+
+## End a session
+
+`POST /agentmemory/session/end`
+
+Marks the session as completed by setting `endedAt` and `status: completed`. Run this when the agent finishes its task. The session is then available for context injection in future sessions.
+
+To also generate a narrative summary from the session's observations, call `POST /agentmemory/summarize` before or after ending the session.
+
+### Request body
+
+<ParamField body="sessionId" type="string" required>
+  ID of the session to end.
+</ParamField>
+
+### Response
+
+<ResponseField name="success" type="boolean">
+  `true` when the session was successfully marked as completed.
+</ResponseField>
+
+### Example
+
+```bash
+curl -X POST http://localhost:3111/agentmemory/session/end \
+  -H "Authorization: Bearer your-secret" \
+  -H "Content-Type: application/json" \
+  -d '{"sessionId": "550e8400-e29b-41d4-a716-446655440000"}'
+```
+
+```json
+{ "success": true }
+```
+
+---
+
+## Summarize a session
+
+`POST /agentmemory/summarize`
+
+Generates a narrative summary from a session's compressed observations. The summary captures key decisions, files modified, and concepts encountered. Call this after ending a session or at any point during an active session.
+
+### Request body
+
+<ParamField body="sessionId" type="string" required>
+  ID of the session to summarize.
+</ParamField>
+
+### Response
+
+<ResponseField name="sessionId" type="string">Session that was summarized.</ResponseField>
+<ResponseField name="title" type="string">Short descriptive title for the session.</ResponseField>
+<ResponseField name="narrative" type="string">Prose summary of what happened in the session.</ResponseField>
+<ResponseField name="keyDecisions" type="string[]">List of important decisions made.</ResponseField>
+<ResponseField name="filesModified" type="string[]">Files that were created or changed.</ResponseField>
+<ResponseField name="concepts" type="string[]">Key concepts and topics covered.</ResponseField>
+
+### Example
+
+```bash
+curl -X POST http://localhost:3111/agentmemory/summarize \
+  -H "Authorization: Bearer your-secret" \
+  -H "Content-Type: application/json" \
+  -d '{"sessionId": "550e8400-e29b-41d4-a716-446655440000"}'
+```
+
+---
+
+## List sessions
+
+`GET /agentmemory/sessions`
+
+Returns all sessions in the store, including active, completed, and abandoned ones.
+
+### Response
+
+<ResponseField name="sessions" type="object[]">
+  Array of session objects. Each has `id`, `project`, `cwd`, `startedAt`, `status`, and `observationCount`.
+</ResponseField>
+
+### Example
+
+```bash
+curl http://localhost:3111/agentmemory/sessions \
+  -H "Authorization: Bearer your-secret"
+```
+
+---
+
+## List observations for a session
+
+`GET /agentmemory/observations?sessionId=<id>`
+
+Returns the compressed observations recorded during a session.
+
+### Query parameters
+
+<ParamField query="sessionId" type="string" required>
+  Session ID to retrieve observations for.
+</ParamField>
+
+### Response
+
+<ResponseField name="observations" type="object[]">
+  Array of `CompressedObservation` objects, each with `id`, `sessionId`, `timestamp`, `type`, `title`, `facts`, `narrative`, `concepts`, `files`, and `importance`.
+</ResponseField>
+
+### Example
+
+```bash
+curl "http://localhost:3111/agentmemory/observations?sessionId=550e8400-e29b-41d4-a716-446655440000" \
+  -H "Authorization: Bearer your-secret"
+```

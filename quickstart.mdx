@@ -1,80 +1,247 @@
 ---
-title: "Quickstart"
-description: "Start building awesome documentation in minutes"
+title: "Get started with agentmemory in 30 seconds"
+description: "Install and run agentmemory in 30 seconds. One npx command starts the server, the demo shows semantic recall, and MCP config connects your agent."
 ---
 
-## Get started in three steps
+agentmemory ships as a single npm package. No installation step — `npx` downloads and runs it directly. The server starts on port 3111, the real-time viewer on port 3113, and your agent connects via MCP.
 
-Get your documentation site running locally and make your first customization.
+<Steps>
+  <Step title="Start the server">
+    Run the memory server. It starts iii-engine, binds the REST API to `http://localhost:3111`, and opens the viewer on `http://localhost:3113`.
 
-### Step 1: Set up your local environment
+    ```bash
+    npx @agentmemory/agentmemory
+    ```
+
+    <Note>
+      The server requires the iii-engine runtime. On macOS and Linux it installs automatically. On Windows, see the [Windows setup](#windows) section below.
+    </Note>
+  </Step>
+
+  <Step title="Run the demo">
+    In a second terminal, seed sample data and watch semantic recall in action.
+
+    ```bash
+    npx @agentmemory/agentmemory demo
+    ```
+
+    The `demo` command seeds three realistic sessions — a JWT auth implementation, an N+1 query fix, and a rate limiting feature — then runs semantic searches against them. You'll see it find "N+1 query fix" when you search "database performance optimization". Keyword matching alone cannot do that.
+  </Step>
+
+  <Step title="Open the viewer">
+    Navigate to the real-time viewer to watch memory build live. You'll see the observations from the demo appear in the session explorer and memory browser.
+
+    ```bash
+    open http://localhost:3113
+    ```
+
+    The viewer includes a live observation stream, session explorer, memory browser, knowledge graph visualization, and health dashboard.
+  </Step>
+
+  <Step title="Connect your agent">
+    Add the MCP server config to your agent. The exact location depends on your agent — see the tabs below.
+
+    <Tabs>
+      <Tab title="Claude Code">
+        Claude Code gets the deepest integration: 12 hooks, 4 skills, and auto-wired MCP. Paste this prompt directly into Claude Code:
+
+        ```
+        Install agentmemory: run `npx @agentmemory/agentmemory` in a separate terminal to start the memory server. Then run `/plugin marketplace add rohitg00/agentmemory` and `/plugin install agentmemory` — the plugin registers all 12 hooks, 4 skills, AND auto-wires the `@agentmemory/mcp` stdio server via its `.mcp.json`, so you get 44 MCP tools (memory_smart_search, memory_save, memory_sessions, memory_governance_delete, etc.) without any extra config step. Verify with `curl http://localhost:3111/agentmemory/health`. The real-time viewer is at http://localhost:3113.
+        ```
+
+        Claude Code handles the rest automatically — no manual MCP config needed.
+      </Tab>
+      <Tab title="Cursor">
+        Add the following to `~/.cursor/mcp.json`:
+
+        ```json
+        {
+          "mcpServers": {
+            "agentmemory": {
+              "command": "npx",
+              "args": ["-y", "@agentmemory/mcp"]
+            }
+          }
+        }
+        ```
+      </Tab>
+      <Tab title="OpenCode">
+        Add the following to `opencode.json` in your project root:
+
+        ```json
+        {
+          "mcp": {
+            "agentmemory": {
+              "type": "local",
+              "command": ["npx", "-y", "@agentmemory/mcp"],
+              "enabled": true
+            }
+          }
+        }
+        ```
+      </Tab>
+      <Tab title="Other agents">
+        Most agents (Claude Desktop, Cline, Goose, Kilo Code, Windsurf, Roo Code) accept the same MCP server config:
+
+        ```json
+        {
+          "mcpServers": {
+            "agentmemory": {
+              "command": "npx",
+              "args": ["-y", "@agentmemory/mcp"]
+            }
+          }
+        }
+        ```
+
+        For Gemini CLI:
+
+        ```bash
+        gemini mcp add agentmemory -- npx -y @agentmemory/mcp
+        ```
+
+        For Codex CLI, add to `.codex/config.yaml`:
+
+        ```yaml
+        mcp_servers:
+          agentmemory:
+            command: npx
+            args: ["-y", "@agentmemory/mcp"]
+        ```
+      </Tab>
+    </Tabs>
+  </Step>
+
+  <Step title="Verify the health endpoint">
+    Confirm the server is running and your agent can reach it.
+
+    ```bash
+    curl http://localhost:3111/agentmemory/health
+    ```
+
+    A healthy response looks like:
+
+    ```json
+    {
+      "status": "ok",
+      "version": "0.8.12",
+      "sessions": 3,
+      "memories": 47
+    }
+    ```
+  </Step>
+</Steps>
+
+## Build from source
+
+If you want to run agentmemory from source rather than via npx:
+
+```bash
+git clone https://github.com/rohitg00/agentmemory.git
+cd agentmemory
+npm install
+npm run build
+npm start
+```
+
+This starts agentmemory with a local iii-engine if `iii` is already installed, or falls back to Docker Compose if Docker is available. REST, streams, and the viewer bind to `127.0.0.1` by default.
+
+### Install iii-engine manually
+
+<Tabs>
+  <Tab title="macOS / Linux">
+    ```bash
+    curl -fsSL https://install.iii.dev/iii/main/install.sh | sh
+    ```
+  </Tab>
+  <Tab title="Windows">
+    Download `iii-x86_64-pc-windows-msvc.zip` from the [iii-hq/iii releases page](https://github.com/iii-hq/iii/releases/latest), extract `iii.exe`, and add it to your PATH. agentmemory also checks `%USERPROFILE%\.local\bin\iii.exe` automatically.
+
+    Verify with:
+
+    ```powershell
+    iii --version
+    ```
+  </Tab>
+</Tabs>
+
+<Note>
+  There is no `cargo install iii-engine`. iii is not published to crates.io. The only supported install methods are the prebuilt binary, the upstream `sh` install script (macOS/Linux), and the Docker image.
+</Note>
+
+## Windows
+
+agentmemory runs on Windows 10/11, but requires the iii-engine runtime as a separate native binary alongside the Node.js package.
 
 <AccordionGroup>
-  <Accordion icon="copy" title="Clone your docs locally">
-    During the onboarding process, you created a GitHub repository with your docs content if you didn't already have one. You can find a link to this repository in your [dashboard](https://dashboard.mintlify.com).
-    
-    To clone the repository locally so that you can make and preview changes to your docs, follow the [Cloning a repository](https://docs.github.com/en/repositories/creating-and-managing-repositories/cloning-a-repository) guide in the GitHub docs.
+  <Accordion title="Option A — Prebuilt binary (recommended)">
+    1. Open the [iii-hq/iii releases page](https://github.com/iii-hq/iii/releases/latest) in your browser.
+    2. Download `iii-x86_64-pc-windows-msvc.zip` (or `iii-aarch64-pc-windows-msvc.zip` for ARM).
+    3. Extract `iii.exe` somewhere on PATH, or place it at `%USERPROFILE%\.local\bin\iii.exe` — agentmemory checks that location automatically.
+    4. Verify:
+
+    ```powershell
+    iii --version
+    ```
+
+    5. Then run agentmemory as usual:
+
+    ```powershell
+    npx -y @agentmemory/agentmemory
+    ```
   </Accordion>
-  <Accordion icon="rectangle-terminal" title="Start the preview server">
-    1. Install the Mintlify CLI: `npm i -g mint`
-    2. Navigate to your docs directory and run: `mint dev`
-    3. Open `http://localhost:3000` to see your docs live!
-    
-    <Tip>Your preview updates automatically as you edit files.</Tip>
+  <Accordion title="Option B — Docker Desktop">
+    1. Install [Docker Desktop for Windows](https://www.docker.com/products/docker-desktop/).
+    2. Start Docker Desktop and confirm the engine is running (system tray icon).
+    3. Run agentmemory — it auto-starts the bundled Docker Compose file:
+
+    ```powershell
+    npx -y @agentmemory/agentmemory
+    ```
+  </Accordion>
+  <Accordion title="Option C — Standalone MCP (no engine)">
+    If you only need MCP tools and don't need the REST API, viewer, or cron jobs, skip the engine entirely:
+
+    ```powershell
+    npx -y @agentmemory/agentmemory mcp
+    ```
+
+    Or via the shim package:
+
+    ```powershell
+    npx -y @agentmemory/mcp
+    ```
+
+    <Warning>
+      The standalone MCP mode uses a simplified in-memory store. You won't get BM25 + vector + graph hybrid search, memory consolidation, or the real-time viewer.
+    </Warning>
   </Accordion>
 </AccordionGroup>
 
-### Step 2: Deploy your changes
+### Windows diagnostics
 
-<AccordionGroup>
-  <Accordion icon="github" title="Install our GitHub app">
-    Install the Mintlify GitHub app from your [dashboard](https://dashboard.mintlify.com/settings/organization/github-app).
-    
-    Our GitHub app automatically deploys your changes to your docs site, so you don't need to manage deployments yourself.
-</Accordion>
-<Accordion icon="palette" title="Update your site name and colors">
-    For a first change, let's update the name and colors of your docs site.
+If `npx @agentmemory/agentmemory` fails on Windows, re-run with `--verbose` to see engine stderr. Common failure modes:
 
-    1. Open `docs.json` in your editor.
-    2. Change the `"name"` field to your project name.
-    3. Update the `"colors"` to match your brand.
-    4. Save and see your changes instantly at `http://localhost:3000`.
-
-    <Tip>Try changing the primary color to see an immediate difference!</Tip>
-  </Accordion>
-</AccordionGroup>
-
-### Step 3: Go live
-
-<Accordion icon="rocket" title="Publish your docs">
-  1. Commit and push your changes.
-  2. Your docs will update and be live in moments!
-</Accordion>
+| Symptom | Fix |
+|---|---|
+| `did not become ready within 15s` | Engine crashed on startup. Re-run with `--verbose` and check stderr. |
+| `Could not start iii-engine` | Neither `iii.exe` nor Docker is installed. Use Option A or B above. |
+| Port conflict | `netstat -ano \| findstr :3111` to find what's bound, then kill it or use `--port`. |
+| Docker fallback skipped | Make sure Docker Desktop is actually running (check the system tray icon). |
 
 ## Next steps
 
-Now that you have your docs running, explore these key features:
-
 <CardGroup cols={2}>
-
-<Card title="Write Content" icon="pen-to-square" href="/essentials/markdown">
-  Learn MDX syntax and start writing your documentation.
-</Card>
-
-<Card title="Customize style" icon="palette" href="/essentials/settings">
-  Make your docs match your brand perfectly.
-</Card>
-
-<Card title="Add code examples" icon="square-code" href="/essentials/code">
-  Include syntax-highlighted code blocks.
-</Card>
-
-<Card title="API documentation" icon="code" href="/api-reference/introduction">
-  Auto-generate API docs from OpenAPI specs.
-</Card>
-
+  <Card title="How it works" icon="brain" href="/how-it-works">
+    Understand the memory pipeline, 4-tier consolidation, and hybrid search internals.
+  </Card>
+  <Card title="Claude Code integration" icon="code" href="/integrations/claude-code">
+    Full setup guide with hooks, skills, and MCP for Claude Code.
+  </Card>
+  <Card title="Configuration" icon="sliders" href="/configuration/environment-variables">
+    Tune token budgets, embedding providers, LLM compression, and team settings.
+  </Card>
+  <Card title="MCP tools reference" icon="plug" href="/api/mcp-overview">
+    All 44 MCP tools, 6 resources, 3 prompts, and 4 skills documented in full.
+  </Card>
 </CardGroup>
-
-<Note>
-  **Need help?** See our [full documentation](https://mintlify.com/docs) or join our [community](https://mintlify.com/community).
-</Note>

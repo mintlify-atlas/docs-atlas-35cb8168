@@ -1,0 +1,223 @@
+---
+title: "How agentmemory captures and retrieves memory"
+description: "The memory pipeline: PostToolUse capture, SHA-256 dedup, privacy filtering, LLM compression, vector embedding, and BM25+vector+graph retrieval at SessionStart."
+---
+
+agentmemory runs two hook-driven pipelines that work entirely in the background. The first captures and indexes every tool use as it happens. The second retrieves the most relevant memories and makes them available at the start of each new session. Your agent sees the result — relevant context, no re-explaining — but never has to think about the mechanics.
+
+## The memory pipeline
+
+### Capture path (PostToolUse → indexed memory)
+
+Every time your agent uses a tool, agentmemory's `PostToolUse` hook fires. The hook is a lightweight standalone Node.js script that reads JSON from stdin and makes a single HTTP POST to the REST API — it never blocks the agent and exits immediately.
+
+```
+PostToolUse hook fires
+  → POST /agentmemory/observe (fire and forget, 3s timeout)
+    → SHA-256 dedup (5-minute window — skips identical back-to-back calls)
+    → Privacy filter (strips API keys, secrets, <private> tags)
+    → Store raw observation (tool name, input, output, session ID, timestamp)
+    → LLM compress (facts + concepts + narrative — opt-in, AGENTMEMORY_AUTO_COMPRESS=true)
+    → Vector embedding (6 providers + local all-MiniLM-L6-v2)
+    → Index in BM25 + vector + knowledge graph
+```
+
+<Note>
+  LLM compression per observation is opt-in as of v0.8.8. When disabled, observations are captured and indexed via a zero-LLM path so recall and search still work. Enable with `AGENTMEMORY_AUTO_COMPRESS=true` in `~/.agentmemory/.env` — expect token spend proportional to your session's tool-use frequency.
+</Note>
+
+The capture is implemented in `src/hooks/post-tool-use.ts`:
+
+```typescript
+await fetch(`${REST_URL}/agentmemory/observe`, {
+  method: "POST",
+  headers: authHeaders(),
+  body: JSON.stringify({
+    hookType: "post_tool_use",
+    sessionId,
+    project: data.cwd || process.cwd(),
+    timestamp: new Date().toISOString(),
+    data: {
+      tool_name: data.tool_name,
+      tool_input: data.tool_input,
+      tool_output: truncate(data.tool_output, 8000),
+    },
+  }),
+  signal: AbortSignal.timeout(3000),
+});
+```
+
+### Retrieval path (SessionStart → context injection)
+
+When a new session starts, the `SessionStart` hook registers the session with the memory server. If context injection is enabled (`AGENTMEMORY_INJECT_CONTEXT=true`), it also fetches and injects relevant context into the first turn.
+
+```
+SessionStart hook fires
+  → POST /agentmemory/session/start (register session, 5s timeout)
+    → Load project profile (top concepts, files, patterns)
+    → Hybrid search (BM25 + vector + graph, RRF fusion)
+    → Token budget (default: 2000 tokens)
+    → Write context to stdout → Claude Code prepends to first turn
+```
+
+<Note>
+  Context injection is opt-in as of v0.8.10 (`AGENTMEMORY_INJECT_CONTEXT=true`, default off). Sessions are still registered and observations still captured regardless of this flag. The default-off behavior avoids adding ~1–2K tokens to every session start without explicit opt-in.
+</Note>
+
+## 4-tier memory consolidation
+
+agentmemory organizes memory into four tiers, inspired by how the human brain consolidates experience during sleep. Each tier has different granularity, retention behavior, and search weight.
+
+| Tier | What it stores | Retention | Analogy |
+|---|---|---|---|
+| **Working** | Raw observations from tool use — tool name, input, output, timestamp | Short-lived; feeds higher tiers | Short-term memory |
+| **Episodic** | LLM-compressed session summaries — what happened, what was decided | Decays over weeks (Ebbinghaus curve) | "What happened in session 3" |
+| **Semantic** | Extracted facts and patterns — file locations, architecture decisions, preferences | Strengthens with access | "Your auth uses jose in src/middleware/auth.ts" |
+| **Procedural** | Workflows and decision patterns — how to do recurring tasks | Long-lived; rarely evicted | "How to add a new API endpoint in this codebase" |
+
+Memories decay over time following an Ebbinghaus-inspired curve. Frequently accessed memories receive a confidence boost. Stale, low-confidence memories are auto-evicted by the retention system. When contradictions are detected (e.g., a file moved to a new path), the older memory is superseded and marked as stale.
+
+## What gets captured
+
+The 12 hooks cover the full lifecycle of an agent session. Each hook is a standalone script in `src/hooks/` that posts to the REST API and exits immediately — no blocking, no side effects on the agent.
+
+| Hook | What it captures |
+|---|---|
+| `SessionStart` | Project path, session ID — registers the session for observation tracking |
+| `UserPromptSubmit` | User prompts (privacy-filtered before storage) |
+| `PreToolUse` | File access patterns and enriched context (when `AGENTMEMORY_INJECT_CONTEXT=true`) |
+| `PostToolUse` | Tool name, input, output — the primary capture path |
+| `PostToolUseFailure` | Error context — what failed and why |
+| `PreCompact` | Re-injects memory before Claude Code's context compaction |
+| `SubagentStart` | Sub-agent lifecycle start — links sub-agent sessions to parent |
+| `SubagentStop` | Sub-agent lifecycle end — finalizes sub-agent observations |
+| `Stop` | End-of-session summary trigger |
+| `SessionEnd` | Session complete marker — triggers consolidation |
+
+## Hybrid search
+
+agentmemory fuses three independent retrieval signals at query time. Each signal captures a different aspect of relevance, and combining them outperforms any single approach.
+
+### Three retrieval streams
+
+| Stream | How it works | When it helps |
+|---|---|---|
+| **BM25** | Stemmed keyword matching with synonym expansion | Exact terms, identifiers, file names |
+| **Vector** | Cosine similarity over dense embeddings | Semantic meaning, paraphrasing, conceptual queries |
+| **Graph** | Knowledge graph traversal via entity matching | Related concepts, indirect connections |
+
+Scores from all three streams are fused with Reciprocal Rank Fusion (RRF, k=60). Results are session-diversified — at most 3 results per session — so one noisy session cannot dominate recall.
+
+### Embedding providers
+
+agentmemory auto-detects your embedding provider from environment variables. Local embeddings are free, offline, and add 8 percentage points of recall over BM25-only:
+
+```bash
+npm install @xenova/transformers
+```
+
+| Provider | Model | Cost |
+|---|---|---|
+| **Local (recommended)** | `all-MiniLM-L6-v2` | Free, offline |
+| Gemini | `text-embedding-004` | Free tier (1500 RPM) |
+| OpenAI | `text-embedding-3-small` | $0.02/1M tokens |
+| Voyage AI | `voyage-code-3` | Paid, optimized for code |
+| Cohere | `embed-english-v3.0` | Free trial |
+| OpenRouter | Any model | Varies |
+
+The search function in `src/functions/search.ts` applies an optional token budget to results, so the agent only receives as much context as you've configured:
+
+```typescript
+sdk.registerFunction(
+  'mem::search',
+  async (data: {
+    query: string
+    limit?: number
+    project?: string
+    format?: string
+    token_budget?: number
+  }) => {
+    // hybrid BM25 + vector + graph search
+    // RRF fusion, session diversification
+    // token budget applied to final result set
+  }
+)
+```
+
+## LLM compression
+
+When `AGENTMEMORY_AUTO_COMPRESS=true`, each raw observation is processed by an LLM to extract structured facts, concepts, files referenced, a narrative summary, and an importance score (1–10). The result is stored as a `CompressedObservation` and indexed for search.
+
+The compression function in `src/functions/compress.ts` uses XML-structured output and includes a self-correction loop — if the output fails schema validation, it retries once before falling back:
+
+```typescript
+sdk.registerFunction("mem::compress",
+  async (data: {
+    observationId: string;
+    sessionId: string;
+    raw: RawObservation;
+  }) => {
+    // build prompt from hook type, tool name, input, output
+    // call LLM with retry on validation failure
+    // parse XML: type, title, facts[], concepts[], files[], importance
+    // score quality (1-100), store with confidence = qualityScore / 100
+    // add to BM25 + vector + graph index
+    // publish to real-time viewer stream
+  }
+);
+```
+
+A confidence score (0–1, derived from quality scoring) is attached to every compressed observation. This feeds the memory decay and retention system.
+
+## Privacy and security
+
+Privacy filtering runs before any observation is stored:
+
+- **API keys and secrets** — stripped from tool input and output before the observe endpoint processes them.
+- **`<private>` tags** — any content wrapped in `<private>...</private>` in tool output or user prompts is removed before storage.
+- **Localhost binding** — the REST API and viewer bind to `127.0.0.1` by default. They are not exposed on the network interface.
+- **Bearer token auth** — set `AGENTMEMORY_SECRET` in `~/.agentmemory/.env` to require authentication on all protected endpoints.
+
+## Self-healing and resilience
+
+agentmemory includes several fault-tolerance mechanisms so it degrades gracefully rather than crashing:
+
+- **Circuit breaker** — if the LLM compression provider fails repeatedly, agentmemory switches to the zero-LLM indexing path rather than dropping observations.
+- **Provider fallback chain** — configure `FALLBACK_PROVIDERS` (comma-separated) to try alternative LLM providers in order on failure.
+- **Health monitoring** — `GET /agentmemory/health` reports status, session count, and memory count. The `memory_diagnose` MCP tool runs internal health checks. `memory_heal` auto-fixes stuck state.
+- **Fire-and-forget hooks** — hooks use `AbortSignal.timeout()` and swallow errors silently. They never block the agent session, even if the memory server is unreachable.
+
+## Architecture
+
+agentmemory is built entirely on iii-engine's three primitives: Workers, Functions, and Triggers. There is no Express, no Postgres, no Redis.
+
+**118 source files · ~21,800 LOC · 646 tests · 34 KV scopes**
+
+| Traditional stack | agentmemory uses |
+|---|---|
+| Express.js / Fastify | iii HTTP Triggers |
+| SQLite / Postgres + pgvector | iii KV State + in-memory vector index |
+| SSE / Socket.io | iii Streams (WebSocket) |
+| pm2 / systemd | iii-engine worker management |
+| Prometheus / Grafana | iii OTEL + health monitor |
+
+<Tip>
+  The iii-engine SDK targets stable `iii-sdk ^0.11.0`. If you're building on agentmemory or contributing, see `AGENTS.md` in the repository for the full consistency rules and code patterns.
+</Tip>
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="Hybrid search deep dive" icon="magnifying-glass" href="/features/hybrid-search">
+    BM25 weights, vector weights, RRF tuning, and embedding provider setup.
+  </Card>
+  <Card title="Memory lifecycle" icon="rotate" href="/features/memory-lifecycle">
+    Decay, eviction, confidence scoring, contradiction detection, and versioning.
+  </Card>
+  <Card title="Configuration" icon="sliders" href="/configuration/environment-variables">
+    All environment variables for compression, injection, search, and team settings.
+  </Card>
+  <Card title="MCP tools reference" icon="plug" href="/api/mcp-overview">
+    All 44 MCP tools, 6 resources, 3 prompts, and 4 skills documented in full.
+  </Card>
+</CardGroup>

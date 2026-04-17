@@ -1,0 +1,122 @@
+---
+title: "agentmemory vs mem0, Letta, Khoj, and alternatives"
+description: "How agentmemory compares to mem0, Letta/MemGPT, Khoj, claude-mem, Hippo, and built-in agent memory on retrieval, token cost, and features."
+---
+
+Most AI coding agents ship with some form of built-in memory, and several standalone memory libraries exist. This page explains where agentmemory fits relative to each option — including where other tools are a better choice for your use case.
+
+## Feature comparison
+
+| Feature | agentmemory | mem0 (53K ⭐) | Letta / MemGPT (22K ⭐) | Built-in (CLAUDE.md) |
+|---|---|---|---|---|
+| **Type** | Memory engine + MCP server | Memory layer API | Full agent runtime | Static file |
+| **Retrieval R@5** | **95.2%** (LongMemEval-S) | 68.5% (LoCoMo) | 83.2% (LoCoMo) | N/A (grep) |
+| **Auto-capture** | 12 hooks — zero manual effort | Manual `add()` calls | Agent self-edits | Manual editing |
+| **Search** | BM25 + vector + graph (RRF fusion) | Vector + graph | Vector (archival) | Loads everything into context |
+| **Multi-agent** | MCP + REST + leases + signals | API (no coordination) | Within Letta runtime only | Per-agent files |
+| **Framework lock-in** | None (any MCP client) | None | High (must use Letta) | Per-agent format |
+| **External deps** | None (SQLite + iii-engine) | Qdrant / pgvector | Postgres + vector DB | None |
+| **Memory lifecycle** | 4-tier consolidation + decay + auto-forget | Passive extraction | Agent-managed | Manual pruning |
+| **Token efficiency** | ~1,900 tokens / session (~$10/yr) | Varies by integration | Core memory in context | 22K+ tokens at 240 obs |
+| **Real-time viewer** | Yes (port 3113) | Cloud dashboard | Cloud dashboard | No |
+| **Self-hosted** | Yes (default) | Optional | Optional | Yes |
+
+<Note>
+  The retrieval accuracy figures are not directly comparable. agentmemory is measured on **LongMemEval-S** (ICLR 2025, 500 questions). mem0 and Letta publish their numbers on **LoCoMo**, a different benchmark. Both datasets test long-term conversational memory retrieval, but they differ in corpus size, session structure, and evaluation protocol. See [`benchmark/COMPARISON.md`](https://github.com/rohitg00/agentmemory/blob/main/benchmark/COMPARISON.md) for sourced citations.
+</Note>
+
+## vs built-in agent memory
+
+Every AI coding agent ships with a form of built-in memory: Claude Code has `MEMORY.md`, Cursor has notepads, and Cline has a memory bank. These work like sticky notes — simple, zero-setup, and effective up to a point. agentmemory is the searchable database behind the sticky notes.
+
+| | Built-in (CLAUDE.md) | agentmemory |
+|---|---|---|
+| **Scale** | 200-line cap | Unlimited |
+| **Search** | Loads everything into context | BM25 + vector + graph (top-K only) |
+| **Token cost** | 22K+ tokens at 240 observations | ~1,900 tokens (92% less) |
+| **Cross-agent** | Per-agent files | MCP + REST (any agent) |
+| **Coordination** | None | Leases, signals, actions, routines |
+| **Observability** | Read files manually | Real-time viewer on port 3113 |
+
+At 240 observations, the 200-line MEMORY.md cap is already hit — the most recent observations become invisible to the agent. At 1,000 observations, 80% of your project history is unreachable. agentmemory always searches the full corpus, returning ~1,900 tokens regardless of how large the corpus grows.
+
+The token cost difference compounds quickly. At 240 observations, loading the full CLAUDE.md into context costs 22,610 tokens per session. agentmemory returns the top-10 relevant results for 1,924 tokens — an 82% reduction. At 5,000 observations, the built-in approach requires 220,335 tokens, which exceeds most context windows entirely.
+
+## vs mem0
+
+mem0 is a well-established memory layer API with 53K GitHub stars, Python and TypeScript SDKs, a managed cloud option, and entity/relationship extraction as its primary abstraction. It is a good fit if you want to bolt a memory API onto an existing agent with manual `add()` and `search()` calls, or if you want a managed cloud service with a dashboard.
+
+agentmemory differs in three key ways: automatic capture via 12 lifecycle hooks (no `add()` calls required), a hybrid BM25 + vector + graph search with RRF fusion, and a real-time local viewer. mem0 requires an external vector database (Qdrant or pgvector); agentmemory requires none.
+
+The retrieval accuracy gap — 95.2% (agentmemory, LongMemEval-S) versus 68.5% (mem0, LoCoMo) — should be interpreted cautiously because the benchmarks differ. That said, the hybrid retrieval strategy in agentmemory is architecturally more comprehensive than extraction-only approaches.
+
+## vs Letta / MemGPT
+
+Letta is a full agent runtime, not a memory layer. It manages OS-inspired memory tiers (core, archival, recall), agents that self-edit their own memory via function calls, and long-running conversational agents designed to run for weeks or months. If you need a complete agent framework rather than a memory component you can attach to an existing agent, Letta is worth evaluating.
+
+agentmemory is not a full agent runtime. It provides memory storage, retrieval, and coordination that any existing agent can use via MCP or REST. There is no framework lock-in — Claude Code, Cursor, Gemini CLI, Codex, Cline, and any other MCP client can share the same memory server.
+
+## vs Khoj
+
+Khoj is a personal AI second brain focused on document-first search over your files, notes, calendar, and the web. It integrates with Obsidian, Notion, and Emacs, and supports scheduled research tasks. It is not designed as agent infrastructure for coding agents.
+
+If your goal is searching your personal knowledge base (not capturing agent tool use), Khoj is more appropriate.
+
+## vs claude-mem
+
+claude-mem is a Claude Code-specific memory tool using SQLite + FTS5 and LLM compression. It has a minimal install footprint and reports ~10x token savings. It is a good option if you use Claude Code exclusively and want a lightweight local tool.
+
+agentmemory's scope is broader: it works across any MCP client, adds BM25 + vector + graph hybrid search, supports multi-agent coordination, and includes a real-time viewer. If single-agent Claude Code use with minimal setup is your priority, claude-mem is a legitimate simpler alternative.
+
+## vs Hippo
+
+Hippo takes a biologically-inspired approach: memories decay with configurable half-lives, persistence must be earned through repeated access, and multi-agent shared memory is a primary design goal. It does not require an external vector database.
+
+Hippo and agentmemory share similar design philosophies around memory decay and consolidation. agentmemory adds automatic hook-based capture, hybrid BM25 + vector + graph search, knowledge graph traversal, and the MCP server layer that connects to existing coding agents without any changes to the agent itself.
+
+## Expanded feature matrix
+
+| Feature | agentmemory | mem0 | Letta / MemGPT | Khoj | claude-mem | Hippo |
+|---|---|---|---|---|---|---|
+| **Auto-capture via hooks** | 12 lifecycle hooks | Manual `add()` | Agent self-edits | Manual | Limited | Manual |
+| **Search strategy** | BM25 + vector + graph | Vector + graph | Vector (archival) | Semantic | FTS5 | Decay-weighted |
+| **Multi-agent coordination** | Leases + signals + mesh | None | Runtime-internal | None | None | Shared memory |
+| **Knowledge graph** | Entity extraction + BFS | mem0g variant | None | Doc links | None | None |
+| **Memory decay** | Ebbinghaus + tiered | None | None | None | None | Half-lives |
+| **4-tier consolidation** | Working → episodic → semantic → procedural | None | OS-inspired tiers | None | None | Episodic + semantic |
+| **Privacy filtering** | Strips secrets before storage | None | None | None | None | None |
+| **Audit trail** | All mutations logged | None | Limited | None | None | None |
+| **Real-time viewer** | Port 3113 | Cloud dashboard | Cloud dashboard | Web UI | None | None |
+| **External deps** | None | Qdrant / pgvector | Postgres + vector DB | Multiple | None | None |
+| **Self-hostable** | Yes (default) | Optional | Optional | Yes | Yes | Yes |
+| **Framework lock-in** | None | None | High | Standalone | Claude Code only | None |
+
+## Choosing the right tool
+
+**Use agentmemory when you want:**
+- Automatic memory capture with no `add()` calls
+- A single MCP server shared across Claude Code, Cursor, Codex, Gemini CLI, Cline, and others
+- Hybrid BM25 + vector + graph search
+- Multi-agent coordination (leases, signals, routines)
+- A real-time local viewer to observe what your agent is learning
+- Zero external databases
+
+**Use mem0 when you want:**
+- A managed cloud memory API with a dashboard
+- Python or TypeScript SDKs for direct programmatic integration
+- Entity and relationship extraction as the primary memory abstraction
+
+**Use Letta / MemGPT when you want:**
+- A complete agent runtime, not just a memory layer
+- Long-running conversational agents (weeks or months)
+- Agents that self-manage their own memory tiers
+
+**Use Khoj when you want:**
+- A personal knowledge base over documents, notes, and the web
+- Obsidian, Notion, or Emacs integration
+- Scheduled research and automation tasks
+
+**Use claude-mem when you want:**
+- A lightweight Claude Code-specific memory tool
+- Minimal install footprint
+- No multi-agent requirements

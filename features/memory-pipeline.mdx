@@ -1,0 +1,120 @@
+---
+title: "Automatic memory capture pipeline"
+description: "How agentmemory captures tool calls via PostToolUse hooks, SHA-256 dedup, privacy filtering, and compression into structured facts for hybrid search."
+---
+
+Every tool call your agent makes passes through a two-stage pipeline: a **capture stage** that fires on `PostToolUse` and records a deduplicated, privacy-filtered observation, and an **injection stage** that fires on `SessionStart` and retrieves the most relevant memories within a token budget. The result is zero manual effort — agentmemory learns silently in the background and resurfaces what matters when a new session begins.
+
+## Capture pipeline
+
+When your agent calls any tool, the `PostToolUse` hook fires and hands the raw event to `mem::observe` (`src/functions/observe.ts`). The event travels through six sequential steps before it reaches the search index.
+
+<Steps>
+  <Step title="SHA-256 deduplication">
+    A fingerprint is computed over the session ID, tool name, and tool input. If an identical fingerprint was recorded within the last 5 minutes, the observation is discarded and `{ deduplicated: true }` is returned immediately. This prevents the same file-read or command from being stored twice when an agent retries a failing tool call.
+  </Step>
+  <Step title="Privacy filter">
+    The raw payload is serialized to JSON and passed through `stripPrivateData`. Patterns matching API keys, bearer tokens, passwords, and any content wrapped in `<private>…</private>` tags are replaced before the observation is ever written to the KV store. Secrets never reach storage.
+  </Step>
+  <Step title="Store raw observation">
+    The sanitized observation is written to the session-scoped KV scope (`mem:obs:<sessionId>`) and broadcast to the live stream so the real-time viewer receives it immediately.
+  </Step>
+  <Step title="Compress to structured facts">
+    By default (`AGENTMEMORY_AUTO_COMPRESS=false`), a **synthetic compression** path runs with zero LLM calls — extracting a title, type, facts, and concepts using deterministic rules. When `AGENTMEMORY_AUTO_COMPRESS=true`, the `mem::compress` function sends the observation to your configured LLM provider and parses the response XML into a `CompressedObservation` with fields for `title`, `facts`, `narrative`, `concepts`, `files`, `importance` (1–10), and a `confidence` score.
+  </Step>
+  <Step title="Vector embedding">
+    The compressed observation is encoded by your embedding provider (six options including a free local model) and stored in the in-memory vector index for cosine similarity search.
+  </Step>
+  <Step title="Index in BM25 + vector + knowledge graph">
+    The observation is added to the BM25 search index (stemmed, with synonym expansion), the vector index, and — when `GRAPH_EXTRACTION_ENABLED=true` — entities and relationships are extracted and written to the graph node/edge KV scopes.
+  </Step>
+</Steps>
+
+## Session injection pipeline
+
+When a new session starts, the `SessionStart` hook fires and `mem::observe` triggers a context injection sequence that assembles the most relevant past knowledge within a token budget.
+
+<Steps>
+  <Step title="Load project profile">
+    The stored project profile is retrieved from KV. It contains the top concepts, most-referenced files, and recurring patterns extracted from all past sessions for this project path.
+  </Step>
+  <Step title="Hybrid search">
+    BM25, vector, and knowledge graph search run in parallel against the project profile's top concepts. Results are fused with Reciprocal Rank Fusion (RRF, k=60) and session-diversified to at most 3 results per past session.
+  </Step>
+  <Step title="Token budget enforcement">
+    Retrieved memories are serialized and truncated to fit the configured token budget (default: 2000 tokens). The most-relevant results are kept; lower-ranked ones are dropped when the budget is exceeded.
+  </Step>
+  <Step title="Inject into conversation">
+    The assembled context is written to stdout by the `SessionStart` hook script. Claude Code treats `SessionStart` stdout as conversation context, so the model receives it in the first turn without any manual wiring.
+  </Step>
+</Steps>
+
+<Note>
+  `AGENTMEMORY_INJECT_CONTEXT` must be set to `true` for context injection to run. It is off by default (`false`). Observations are always captured via `PostToolUse` regardless of this flag.
+</Note>
+
+## Hook reference
+
+The following 12 hooks are registered automatically when you install the agentmemory plugin. Each maps to a specific capture event in the agent lifecycle.
+
+| Hook | What it captures |
+|---|---|
+| `SessionStart` | Project path and session ID; triggers context injection when `AGENTMEMORY_INJECT_CONTEXT=true` |
+| `UserPromptSubmit` | User prompts, privacy-filtered before storage |
+| `PreToolUse` | File access patterns and enriched context; fires `/agentmemory/enrich` on file-touching calls |
+| `PostToolUse` | Tool name, sanitized input, and output — the primary capture hook |
+| `PostToolUseFailure` | Error context from failed tool calls |
+| `PreCompact` | Re-injects memory before Claude Code's context compaction runs |
+| `SubagentStart` | Sub-agent lifecycle start event |
+| `SubagentStop` | Sub-agent lifecycle stop event |
+| `Stop` | End-of-session summary generation |
+| `SessionEnd` | Session complete marker written to KV |
+| `Notification` | Agent notification events |
+| `Task` | Task-level lifecycle events |
+
+## Compression modes
+
+<Tabs>
+  <Tab title="Synthetic (default)">
+    When `AGENTMEMORY_AUTO_COMPRESS=false` (the default since v0.8.8), each observation is processed by `buildSyntheticCompression` — a zero-LLM path that extracts a structured `CompressedObservation` deterministically from the raw hook payload.
+
+    ```typescript
+    // src/functions/observe.ts — synthetic path
+    const synthetic = buildSyntheticCompression(raw);
+    await kv.set(KV.observations(payload.sessionId), obsId, synthetic);
+    getSearchIndex().add(synthetic);
+    ```
+
+    Synthetic compression keeps BM25 and recall working at full speed with no token cost. The trade-off is that `narrative`, `facts`, and `concepts` are shallower than what an LLM would produce.
+  </Tab>
+  <Tab title="LLM (opt-in)">
+    Setting `AGENTMEMORY_AUTO_COMPRESS=true` enables per-observation LLM compression. On every `PostToolUse`, the observation is sent to your LLM provider and the response is parsed from XML into structured fields.
+
+    ```typescript
+    // src/functions/observe.ts — LLM path
+    if (isAutoCompressEnabled()) {
+      await sdk.trigger({
+        function_id: "mem::compress",
+        payload: { observationId: obsId, sessionId: payload.sessionId, raw },
+        action: TriggerAction.Void(),
+      });
+    }
+    ```
+
+    The LLM extracts `facts`, `narrative`, `concepts`, `files`, and an `importance` score (1–10). Quality is validated against `CompressOutputSchema` and the compression is self-corrected with up to one retry. Expect significant token spend on active sessions.
+  </Tab>
+</Tabs>
+
+<Warning>
+  `AGENTMEMORY_AUTO_COMPRESS=true` calls your LLM provider on every tool invocation. On an active coding session this can add up quickly. Use synthetic compression (the default) unless you need the richer `narrative` and `facts` fields for downstream consolidation.
+</Warning>
+
+<Tip>
+  Install local embeddings once and get richer recall for free:
+
+  ```bash
+  npm install @xenova/transformers
+  ```
+
+  agentmemory will auto-detect `@xenova/transformers` and use the `all-MiniLM-L6-v2` model for embeddings — no API key, no cost, and +8 percentage points of recall over BM25-only.
+</Tip>
